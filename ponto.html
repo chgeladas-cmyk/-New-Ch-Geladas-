@@ -104,7 +104,7 @@ body{background-image:radial-gradient(ellipse at 50% 0%,rgba(16,185,129,.04) 0%,
     </div>
     <div class="flex items-center gap-2">
       <span id="roleTag" class="hidden badge b-blue"></span>
-      <button onclick="abrirRelatorio()" class="w-8 h-8 rounded-lg bg-slate-900 border border-white/5 flex items-center justify-center text-slate-500 hover:text-emerald-400 transition-all" title="Relatório">
+      <button id="btnRelatorio" onclick="abrirRelatorio()" class="w-8 h-8 rounded-lg bg-slate-900 border border-white/5 flex items-center justify-center text-slate-500 hover:text-emerald-400 transition-all" title="Relatório">
         <i class="fas fa-chart-bar text-xs"></i>
       </button>
       <button onclick="logout()" class="w-8 h-8 rounded-lg bg-slate-900 border border-white/5 flex items-center justify-center text-slate-500 hover:text-red-400 transition-all">
@@ -226,7 +226,7 @@ body{background-image:radial-gradient(ellipse at 50% 0%,rgba(16,185,129,.04) 0%,
       <button class="tab-btn" onclick="setTab('semana', this)">Semana</button>
       <button class="tab-btn" onclick="setTab('mes', this)">Mês</button>
       <button class="tab-btn" onclick="setTab('colaboradores', this)">Por Colaborador</button>
-      <button class="tab-btn" onclick="setTab('historico', this)">Histórico Mensal</button>
+      <button class="tab-btn" onclick="setTab('historico', this)">Histórico Mensal<span id="badgeSolic" class="hidden ml-1.5 px-1.5 py-0.5 rounded-full bg-amber-500 text-black text-[8px] font-black"></span></button>
     </div>
 
     <!-- LISTA -->
@@ -446,6 +446,52 @@ function logout(){ if(!confirm('Encerrar sessão?')) return; AuthService.logout(
 ═══════════════════════════════════ */
 let _tabAtual = 'hoje';
 
+/* ── Identidade / escopo do usuário ──────────────────────────────
+   _restrito(): perfil sem acesso completo ao módulo ponto (colaborador,
+   operador, entregador…) — vê e solicita correção SÓ do próprio ponto.
+   Admin e perfis com acesso completo (gerente) continuam vendo tudo. */
+const _norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
+const _restrito=()=>{
+  if(AuthService.isAdmin()) return false;
+  return !window.CH?.PermissoesService?.temAcessoCompleto?.(AuthService.getRole(),'ponto');
+};
+const _meuNorm=()=>_norm(AuthService.getNome());
+// Registro é do usuário logado? (nome normalizado: sem acento/caixa/espaço duplo)
+const _ehMeu=p=>{
+  const me=_meuNorm(); if(!me||!p) return false;
+  if(_norm(p.nome)===me) return true;
+  return _norm(p.criadoPor)===me && !p.editadoEm;
+};
+// Registros que o usuário logado pode enxergar
+function _pontosDoUsuario(){
+  const todos=Store.getPonto();
+  return _restrito()?todos.filter(_ehMeu):todos;
+}
+
+/* ── Atualização do ponto a partir da nuvem ──────────────────────
+   Só admin tem listener em tempo real de 'ponto'. Os demais perfis
+   dependiam do pull do login — por isso nunca viam correções aprovadas
+   nem a validação do ADM. Aqui: busca na nuvem e MESCLA preservando o
+   que ainda não foi enviado (nunca sobrescreve registro local pendente). */
+let _nuvemTs=0, _nuvemBusy=false;
+async function _sincronizarPontoNuvem(force){
+  if(AuthService.isAdmin()||_nuvemBusy) return;
+  if(!force && Date.now()-_nuvemTs<45000) return;
+  if(typeof FirebaseService==='undefined') return;
+  _nuvemBusy=true;
+  try{
+    const ok=await FirebaseService.init(); if(!ok) return;
+    const remoto=await FirebaseService.ler('ponto');
+    if(!Array.isArray(remoto)) return;
+    const ids=new Set(remoto.map(p=>p.id));
+    const pendentes=Store.getPonto().filter(p=>p&&p.id&&!p._fbSynced&&!ids.has(p.id));
+    const merged=[...pendentes,...remoto].sort((a,b)=>String(b.criadoEm||'').localeCompare(String(a.criadoEm||'')));
+    Store._writeRaw('ponto',merged);
+    _nuvemTs=Date.now();
+  }catch(e){ console.warn('[Ponto] refresh nuvem falhou:',e.message||e); }
+  finally{ _nuvemBusy=false; }
+}
+
 /* ═══════════════════════════════════
    INIT
 ═══════════════════════════════════ */
@@ -455,14 +501,28 @@ function init() {
   _iniciarRelogioGrande();
   _atualizarData();
   preencherSugestoes();
+  _configurarEscopo();
   atualizarKpis();
   renderLista();
   if (AuthService.isAdmin()) {
     document.getElementById('secaoColabsAdmin')?.classList.remove('hidden');
     renderColabsHoje();
+  } else {
+    _sincronizarPontoNuvem(true);
+    document.addEventListener('visibilitychange',()=>{ if(!document.hidden) _sincronizarPontoNuvem(); });
   }
   EventBus.on('store:updated', ()=>{ _sincronizarCaixaComServidor(); atualizarKpis(); renderLista(); preencherSugestoes(); atualizarUICaixa(); if(AuthService.isAdmin()) renderColabsHoje(); });
   EventBus.on('store:ponto',   ()=>{ atualizarKpis(); renderLista(); if(AuthService.isAdmin()) renderColabsHoje(); });
+}
+
+// Perfil restrito: nome travado no próprio usuário, sem relatório geral nem aba "Por Colaborador"
+function _configurarEscopo(){
+  if(!_restrito()) return;
+  const inp=document.getElementById('nomeColaborador');
+  if(inp){ inp.value=AuthService.getNome(); inp.readOnly=true; inp.removeAttribute('list'); inp.style.opacity='.8'; }
+  document.getElementById('nomesSugestoes')?.remove();
+  document.getElementById('btnRelatorio')?.classList.add('hidden');
+  document.querySelectorAll('.tab-btn').forEach(b=>{ if((b.getAttribute('onclick')||'').includes("'colaboradores'")) b.classList.add('hidden'); });
 }
 
 function _iniciarRelogioGrande() {
@@ -484,6 +544,7 @@ function _atualizarData() {
 }
 
 function preencherSugestoes() {
+  if(_restrito()) return;
   const nomes=[...new Set(Store.getPonto().map(p=>p.nome).filter(Boolean))];
   const dl=document.getElementById('nomesSugestoes');
   if(dl) dl.innerHTML=nomes.map(n=>`<option value="${n}">`).join('');
@@ -493,7 +554,7 @@ function preencherSugestoes() {
    REGISTAR PONTO
 ═══════════════════════════════════ */
 function registarPonto(tipo) {
-  const nome=(document.getElementById('nomeColaborador')?.value||'').trim();
+  const nome=_restrito()?String(AuthService.getNome()||'').trim():(document.getElementById('nomeColaborador')?.value||'').trim();
   if(!nome){ UIService.showToast('Nome obrigatório','Informe o colaborador','error'); document.getElementById('nomeColaborador')?.focus(); return; }
   const agora=new Date();
   const reg={
@@ -504,12 +565,13 @@ function registarPonto(tipo) {
     data:      Utils.today(),
     dataCurta: Utils.todayISO(),
     criadoEm:  agora.toISOString(),
+    criadoPor: AuthService.getNome(),
     cancelado: false,
   };
   Store.mutatePonto(ponto=>{ ponto.unshift(reg); });
   const emoji=tipo==='ENTRADA'?'✅':'🔴';
   UIService.showToast(`${emoji} ${tipo} registada!`,`${nome} — ${reg.hora}`,tipo==='ENTRADA'?'success':'warning');
-  document.getElementById('nomeColaborador').value='';
+  document.getElementById('nomeColaborador').value=_restrito()?AuthService.getNome():'';
   _atualizarData(); atualizarKpis(); renderLista();
   if(AuthService.isAdmin()) renderColabsHoje();
 }
@@ -575,8 +637,9 @@ function renderColabsHoje() {
    KPIs
 ═══════════════════════════════════ */
 function atualizarKpis() {
+  _atualizarBadgeSolic();
   const hoje=Utils.todayISO();
-  const pontosH=Store.getPonto().filter(p=>p.dataCurta===hoje&&!p.cancelado&&p.tipo!=='CAIXA_STATUS'&&p.tipo!=='SOLICITACAO');
+  const pontosH=_pontosDoUsuario().filter(p=>p.dataCurta===hoje&&!p.cancelado&&p.tipo!=='CAIXA_STATUS'&&p.tipo!=='SOLICITACAO');
   const entradas=pontosH.filter(p=>p.tipo==='ENTRADA').length;
   const saidas=pontosH.filter(p=>p.tipo==='SAÍDA').length;
   _set('kpiRegistos',pontosH.length);
@@ -592,6 +655,7 @@ function setTab(tab,btn) {
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
   renderLista();
+  _sincronizarPontoNuvem();
 }
 
 /* ═══════════════════════════════════
@@ -610,12 +674,32 @@ function _admBtns(p) {
   return `<div class="flex gap-1 ml-1">${editBtn}${cancelBtn}${delBtn}</div>`;
 }
 
+// Botão do colaborador: solicitar correção do próprio registro (ADM aprova)
+function _solicBtn(p){
+  if(AuthService.isAdmin()||p.cancelado||!(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')||!_ehMeu(p)) return '';
+  return `<button onclick="solicitarDoDia('${p.dataCurta}')" class="adm-btn adm-btn-edit ml-1" title="Solicitar correção"><i class="fas fa-edit"></i></button>`;
+}
+// Abre o pedido de correção do dia (1ª entrada / última saída do usuário)
+function solicitarDoDia(dia){
+  const me=_meuNorm();
+  const regs=Store.getPonto().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm&&p.dataCurta===dia&&_ehMeu(p))
+    .sort((a,b)=>a.criadoEm.localeCompare(b.criadoEm));
+  const e=regs.find(p=>p.tipo==='ENTRADA');
+  if(!e){ UIService.showToast('Sem entrada neste dia','Peça a correção pelo Histórico Mensal','error'); return; }
+  const idxE=regs.indexOf(e);
+  const o=regs.slice(idxE+1).reverse().find(p=>p.tipo==='SAÍDA');
+  const pend=_solicitacoes().some(s=>!s.cancelado&&s.status==='pendente'&&s.dia===dia&&_norm(s.por)===me);
+  if(pend){ UIService.showToast('Já existe pedido pendente','Aguarde o ADM decidir','warning'); return; }
+  _hsList=[{nome:e.nome,dia,entId:e.id,saiId:o?o.id:'',ent:_hhmm(new Date(e.criadoEm)),sai:o?_hhmm(new Date(o.criadoEm)):''}];
+  abrirSolic(0);
+}
+
 function renderLista() {
   if(_tabAtual==='colaboradores'){ renderPorColaborador(); return; }
   if(_tabAtual==='historico'){ renderHistoricoMensal(); return; }
   const hoje=Utils.todayISO();
   const agora=new Date();
-  let pontos=Store.getPonto().filter(p=>p.tipo!=='CAIXA_STATUS'&&p.tipo!=='SOLICITACAO');
+  let pontos=_pontosDoUsuario().filter(p=>p.tipo!=='CAIXA_STATUS'&&p.tipo!=='SOLICITACAO');
   if(_tabAtual==='hoje')        pontos=pontos.filter(p=>p.dataCurta===hoje);
   else if(_tabAtual==='semana') { const ini=new Date(agora); ini.setDate(ini.getDate()-6); ini.setHours(0,0,0,0); pontos=pontos.filter(p=>new Date(p.criadoEm||p.dataCurta)>=ini); }
   else if(_tabAtual==='mes')    { const ini=new Date(agora.getFullYear(),agora.getMonth(),1); pontos=pontos.filter(p=>new Date(p.criadoEm||p.dataCurta)>=ini); }
@@ -677,7 +761,7 @@ function renderLista() {
           <p class="text-[8px] text-slate-500 font-bold">${p.horaFull||p.hora||'—'}${p.cancelado?' · CANCELADO':''}</p>
         </div>
         <span class="badge ${p.cancelado?'b-cancel':(entrada?'b-green':'b-red')} flex-shrink-0">${p.cancelado?'Cancelado':p.tipo}</span>
-        ${_admBtns(p)}
+        ${_admBtns(p)}${_solicBtn(p)}
       </div>`;
     }).join('');
     return `<div>
@@ -708,14 +792,16 @@ function _hhmm(d){ return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2
 function setHistMes(v){ _histMes=v; renderHistoricoMensal(); }
 const _hm=m=>Math.floor(Math.round(m)/60)+'h'+String(Math.round(m)%60).padStart(2,'0');
 const _vKey=(nome,dia)=>String(nome).trim().toLowerCase()+'|'+dia;
+// Validação pode ter sido gravada sob qualquer variação do nome (acento/caixa) — procura em todas
+const _vFind=(valid,vars,dia)=>{ for(const v of vars){ const a=valid[_vKey(v,dia)]; if(a) return a; } return null; };
 let _hvList=[], _hvLote=[];
 // Validação do ADM: grava em config.jornadaValid (só admin escreve — adminToken)
 function _vSet(i,s){
-  const [nome,dia,p,n]=_hvList[i];
+  const [nome,dia,p,n,vars]=_hvList[i];
   Store.mutateConfig(c=>{
     c.jornadaValid=c.jornadaValid||{};
-    if(s==='del') delete c.jornadaValid[_vKey(nome,dia)];
-    else c.jornadaValid[_vKey(nome,dia)]={s,pos:Math.round(p),neg:Math.round(n),por:AuthService.getNome(),em:new Date().toISOString()};
+    (vars||[nome]).forEach(v=>{ delete c.jornadaValid[_vKey(v,dia)]; });
+    if(s!=='del') c.jornadaValid[_vKey(nome,dia)]={s,pos:Math.round(p),neg:Math.round(n),por:AuthService.getNome(),em:new Date().toISOString()};
   });
 }
 function validarDia(i,s){
@@ -736,6 +822,8 @@ const _escS=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':
 const _solicitacoes=()=>Store.getPonto().filter(p=>p.tipo==='SOLICITACAO');
 function abrirSolic(si){
   const x=_hsList[si]; if(!x) return;
+  window._solicAtual=x;
+  document.getElementById('solicOv')?.remove();
   const ov=document.createElement('div'); ov.id='solicOv';
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:90;overflow:auto;padding:16px';
   ov.innerHTML=`<div class="colab-card" style="max-width:420px;margin:0 auto;background:#0c101a">
@@ -750,11 +838,11 @@ function abrirSolic(si){
     <label class="text-[9px] text-slate-400 font-bold mt-2 block">Motivo (obrigatório)</label>
     <input type="text" id="sol-mot" class="inp" placeholder="Ex.: esqueci de bater a saída">
     <div class="flex gap-2 mt-3"><button onclick="document.getElementById('solicOv').remove()" class="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300 text-[10px] font-black uppercase">Cancelar</button>
-    <button onclick="enviarSolic(${si})" class="flex-1 py-2 rounded-xl bg-emerald-600/30 text-emerald-400 text-[10px] font-black uppercase">Enviar ao ADM</button></div></div>`;
+    <button onclick="enviarSolic()" class="flex-1 py-2 rounded-xl bg-emerald-600/30 text-emerald-400 text-[10px] font-black uppercase">Enviar ao ADM</button></div></div>`;
   document.body.appendChild(ov);
 }
-function enviarSolic(si){
-  const x=_hsList[si]; if(!x) return;
+function enviarSolic(){
+  const x=window._solicAtual; if(!x) return;
   const ent=document.getElementById('sol-ent').value, sai=document.getElementById('sol-sai').value;
   const saiDia=document.getElementById('sol-saidia').value||x.dia, mot=document.getElementById('sol-mot').value.trim();
   if(!ent||!mot){ UIService.showToast('Preencha entrada e motivo','','error'); return; }
@@ -762,15 +850,16 @@ function enviarSolic(si){
     novaEnt:ent,novaSai:sai||'',saiDia,motivo:mot,status:'pendente',por:AuthService.getNome(),
     criadoEm:new Date().toISOString(),dataCurta:Utils.todayISO(),cancelado:false};
   Store.mutatePonto(arr=>{ arr.unshift(rec); });
+  window._solicAtual=null;
   document.getElementById('solicOv')?.remove();
   UIService.showToast('Solicitação enviada','Aguardando aprovação do ADM','success');
   renderSolicBox();
 }
 function renderSolicBox(){
   const box=document.getElementById('solicBox'); if(!box) return;
-  const adm=AuthService.isAdmin(), meu=String(AuthService.getNome()||'').trim().toLowerCase();
+  const adm=AuthService.isAdmin(), meu=_meuNorm();
   let lista=_solicitacoes().filter(s=>!s.cancelado);
-  if(!adm) lista=lista.filter(s=>String(s.por||'').trim().toLowerCase()===meu);
+  if(!adm) lista=lista.filter(s=>_norm(s.por)===meu);
   else lista=lista.filter(s=>s.status==='pendente');
   lista.sort((a,b)=>String(b.criadoEm).localeCompare(String(a.criadoEm)));
   lista=lista.slice(0,adm?50:8);
@@ -820,19 +909,96 @@ function decidirSolic(i,status){
   renderHistoricoMensal();
 }
 
+/* ═══════════════════════════════════
+   ADM — REPARO DO PONTO (dia inteiro) e badge de pedidos
+   Corrige entrada/saída do dia, inclui o que foi esquecido (inclusive dia sem
+   nenhum registro) e propaga ao Firestore. Após o reparo o dia volta a
+   "REVALIDAR" automaticamente (o saldo mudou) — o ADM autoriza de novo.
+═══════════════════════════════════ */
+let _hrList=[];
+const _isoLocal=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+function _atualizarBadgeSolic(){
+  const b=document.getElementById('badgeSolic'); if(!b) return;
+  const n=AuthService.isAdmin()?_solicitacoes().filter(s=>!s.cancelado&&s.status==='pendente').length:0;
+  b.textContent=n; b.classList.toggle('hidden',!n);
+}
+function abrirReparo(ri){
+  if(!AuthService.isAdmin()) return;
+  const novo=ri==null||ri<0;
+  const x=novo?{nome:'',dia:Utils.todayISO().slice(0,7)===_histMes?Utils.todayISO():_histMes+'-01',entId:'',saiId:'',ent:'',sai:'',saiDia:''}:_hrList[ri];
+  if(!x) return;
+  window._reparoAtual=x;
+  document.getElementById('reparoOv')?.remove();
+  const nomes=[...new Set(Store.getPonto().map(p=>p.nome).filter(Boolean))];
+  const ov=document.createElement('div'); ov.id='reparoOv';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:90;overflow:auto;padding:16px';
+  ov.innerHTML=`<div class="colab-card" style="max-width:420px;margin:0 auto;background:#0c101a">
+    <p class="text-[12px] font-black text-white mb-1">${novo?'Incluir ponto':'Reparar ponto do dia'}</p>
+    <p class="text-[9px] text-slate-500 font-bold mb-3">${novo?'Registra entrada/saída que o colaborador esqueceu de bater':_escS(x.nome)+' · '+x.dia.split('-').reverse().join('/')}</p>
+    <label class="text-[9px] text-slate-400 font-bold">Colaborador</label>
+    <input type="text" id="rep-nome" class="inp" list="rep-nomes" value="${_escS(x.nome)}" ${novo?'':'readonly'}>
+    <datalist id="rep-nomes">${nomes.map(n=>`<option value="${_escS(n)}">`).join('')}</datalist>
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Dia da entrada</label>
+    <input type="date" id="rep-dia" class="inp" value="${x.dia}" ${novo?'':'readonly'}>
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Entrada</label>
+    <input type="time" id="rep-ent" class="inp" value="${x.ent}">
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Saída</label>
+    <input type="time" id="rep-sai" class="inp" value="${x.sai}">
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Dia da saída</label>
+    <input type="date" id="rep-saidia" class="inp" value="${x.saiDia||x.dia}">
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Motivo (obrigatório)</label>
+    <input type="text" id="rep-mot" class="inp" placeholder="Ex.: esqueceu de bater a saída">
+    <div class="flex gap-2 mt-3"><button onclick="document.getElementById('reparoOv').remove()" class="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300 text-[10px] font-black uppercase">Cancelar</button>
+    <button onclick="salvarReparo()" class="flex-1 py-2 rounded-xl bg-blue-600/30 text-blue-300 text-[10px] font-black uppercase">Salvar</button></div></div>`;
+  document.body.appendChild(ov);
+}
+function salvarReparo(){
+  if(!AuthService.isAdmin()){ UIService.showToast('Apenas o ADM repara','','error'); return; }
+  const x=window._reparoAtual; if(!x) return;
+  const v=id=>(document.getElementById(id)?.value||'').trim();
+  const nome=v('rep-nome'), dia=v('rep-dia'), ent=v('rep-ent'), sai=v('rep-sai'), saiDia=v('rep-saidia')||dia, mot=v('rep-mot');
+  if(!nome||!dia||!mot){ UIService.showToast('Preencha colaborador, dia e motivo','','error'); return; }
+  if(!ent&&!sai){ UIService.showToast('Informe entrada e/ou saída','','error'); return; }
+  if(sai&&saiDia<dia||(sai&&ent&&saiDia===dia&&sai<=ent)){ UIService.showToast('Saída anterior à entrada','Se virou a noite, ajuste o dia da saída','error'); return; }
+  const alterados=[];
+  Store.mutatePonto(arr=>{
+    const aplicar=(p,d,h)=>{
+      p._anterior={nome:p.nome,tipo:p.tipo,hora:p.hora,dataCurta:p.dataCurta};
+      p.dataCurta=d; p.hora=h; p.horaFull=h; p.data=d;
+      p.criadoEm=new Date(d+'T'+h+':00').toISOString();
+      p.editadoEm=new Date().toISOString(); p.editadoPor=AuthService.getNome(); p.editadoMotivo='Reparo ADM: '+mot;
+      alterados.push(p);
+    };
+    const criar=(tipo,d,h)=>arr.unshift({id:Utils.generateId(),nome,tipo,hora:h,horaFull:h,data:d,dataCurta:d,
+      criadoEm:new Date(d+'T'+h+':00').toISOString(),cancelado:false,criadoPorAdmin:AuthService.getNome(),editadoMotivo:'Incluído pelo ADM: '+mot});
+    if(ent){ const e=x.entId&&arr.find(p=>p.id===x.entId); if(e) aplicar(e,dia,ent); else criar('ENTRADA',dia,ent); }
+    if(sai){ const o=x.saiId&&arr.find(p=>p.id===x.saiId); if(o) aplicar(o,saiDia,sai); else criar('SAÍDA',saiDia,sai); }
+  });
+  alterados.forEach(p=>{ if(p._fbSynced&&window.CH?.SyncQueue) window.CH.SyncQueue.enqueue('atualizar','ponto',[p]); });
+  window._reparoAtual=null;
+  document.getElementById('reparoOv')?.remove();
+  UIService.showToast('Ponto reparado','O dia voltou para revalidação','success');
+  renderLista(); renderColabsHoje();
+}
+
 function renderHistoricoMensal(){
   const el=document.getElementById('listaPonto'); if(!el) return;
   if(!_histMes) _histMes=Utils.todayISO().slice(0,7);
   const adm=AuthService.isAdmin();
-  const meuNome=AuthService.getRole()==='colaborador'?String(AuthService.getNome()||'').trim().toLowerCase():'';
-  _hsList=[];
+  const meuNome=adm?'':_meuNorm();
+  _hsList=[]; _hrList=[];
+  const _pendSol=new Set(_solicitacoes().filter(s=>!s.cancelado&&s.status==='pendente'&&_norm(s.por)===meuNome).map(s=>s.dia));
   const valid=(Store.getConfig()||{}).jornadaValid||{};
   _hvList=[]; _hvLote=[];
-  const pontos=Store.getPonto().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm);
-  const porNome={};
-  pontos.forEach(p=>{ (porNome[p.nome]=porNome[p.nome]||[]).push(p); });
+  const pontos=_pontosDoUsuario().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm);
+  // Agrupa por nome normalizado (acento/caixa/espaço) — "joão" e "João " viram a mesma pessoa
+  const grupos={};
+  pontos.forEach(p=>{ const k=_norm(p.nome); (grupos[k]=grupos[k]||{cont:{},regs:[]}); grupos[k].regs.push(p); grupos[k].cont[p.nome]=(grupos[k].cont[p.nome]||0)+1; });
   const resumo={};
-  const cards=Object.entries(porNome).sort((a,b)=>a[0].localeCompare(b[0])).map(([nome,regs])=>{
+  const cards=Object.values(grupos).map(g=>{
+    const vars=Object.keys(g.cont).sort((a,b)=>g.cont[b]-g.cont[a]||a.localeCompare(b));
+    return {nome:vars[0],vars,regs:g.regs};
+  }).sort((a,b)=>a.nome.localeCompare(b.nome)).map(({nome,vars,regs})=>{
     regs.sort((a,b)=>a.criadoEm.localeCompare(b.criadoEm));
     const dias={};
     for(let i=0;i<regs.length;i++){
@@ -851,7 +1017,11 @@ function renderHistoricoMensal(){
       const d=dias[dia];
       const dd=new Date(dia+'T12:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'});
       let btn='';
-      if(meuNome&&String(nome).trim().toLowerCase()===meuNome){ const si=_hsList.push({nome,dia,entId:d.entId,saiId:d.saiId,ent:_hhmm(d.ent),sai:d.sai?_hhmm(d.sai):''})-1; btn=`<button onclick="abrirSolic(${si})" class="text-amber-400 font-black px-1" title="Solicitar correção">✎</button>`; }
+      if(adm){ const ri=_hrList.push({nome,dia,entId:d.entId,saiId:d.saiId||'',ent:_hhmm(d.ent),sai:d.sai?_hhmm(d.sai):'',saiDia:d.sai?_isoLocal(d.sai):dia})-1; btn=`<button onclick="abrirReparo(${ri})" class="text-blue-400 font-black px-1" title="Reparar ponto do dia">🔧</button>`; }
+      if(meuNome&&_norm(nome)===meuNome){
+        if(_pendSol.has(dia)) btn=`<span class="text-amber-400 px-1" title="Pedido de correção aguardando o ADM">⏳</span>`;
+        else { const si=_hsList.push({nome,dia,entId:d.entId,saiId:d.saiId,ent:_hhmm(d.ent),sai:d.sai?_hhmm(d.sai):''})-1; btn=`<button onclick="abrirSolic(${si})" class="text-amber-400 font-black px-1" title="Solicitar correção">✎</button>`; }
+      }
       if(!d.sai) return `<div class="flex items-center justify-between py-1.5 text-[10px]"><span class="text-slate-400 font-bold">${dd}</span><span class="text-slate-500">${_hhmm(d.ent)} → sem saída</span><span class="text-slate-500 font-black">—</span>${btn}</div>`;
       dCount++;
       const base=new Date(dia+'T00:00:00');
@@ -859,12 +1029,12 @@ function renderHistoricoMensal(){
       const p=Math.max(0,JORNADA_INI-e)+Math.max(0,sMin-JORNADA_FIM);
       const n=Math.max(0,e-JORNADA_INI)+Math.max(0,JORNADA_FIM-sMin);
       const saldo=p-n;
-      let st='zero', av=valid[_vKey(nome,dia)];
+      let st='zero', av=_vFind(valid,vars,dia);
       if(Math.round(p)!==0||Math.round(n)!==0){
         if(av && av.pos===Math.round(p) && av.neg===Math.round(n)) st=av.s;   // 'ok' | 'no'
         else st=av?'alt':'pend';                                              // alt = ponto mudou após validar
       }
-      const idx=_hvList.push([nome,dia,p,n])-1;
+      const idx=_hvList.push([nome,dia,p,n,vars])-1;
       if(st==='ok'){ vp+=p; vn+=n; }
       else if(st==='pend'||st==='alt'){ pp+=p; pn+=n; nPend++; lote.push(idx); }
       let acao='';
@@ -873,12 +1043,20 @@ function renderHistoricoMensal(){
       else if(st==='zero') acao='';
       else acao=adm?`<button onclick="validarDia(${idx},'ok')" class="text-emerald-400 font-black px-1" title="Validar">✔</button><button onclick="validarDia(${idx},'no')" class="text-red-400 font-black px-1" title="Rejeitar">✖</button>`:`<span class="text-amber-400 text-[9px] font-black">${st==='alt'?'REVALIDAR':'AGUARDA ADM'}</span>`;
       const cor=st==='ok'?_corSaldo(saldo):'text-slate-500';
-      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}</span><span class="font-black ${cor}">${_fmtSaldo(saldo)}</span><span class="w-20 text-right">${acao}${btn}</span></div>`;
+      let reais='';
+      if(st!=='zero'){
+        const v=saldo/60*VALOR_HORA;
+        reais=`<span class="block text-[8px] font-bold ${st==='ok'?_corSaldo(saldo):'text-slate-600'}">${st==='ok'?'':'≈ '}${v>0?'+':(v<0?'−':'')}${Utils.formatCurrency(Math.abs(v))}</span>`;
+      }
+      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}</span><span class="font-black text-right ${cor}">${_fmtSaldo(saldo)}${reais}</span><span class="w-24 text-right">${acao}${btn}</span></div>`;
     });
     if(!dCount && !linhas.length) return '';
     resumo[nome]={pos:vp,neg:vn,ppos:pp,pneg:pn};
     const k=_hvLote.push(lote)-1;
     const tot=vp-vn;
+    const rv=(vp-vn)/60*VALOR_HORA, rp=(pp-pn)/60*VALOR_HORA;
+    const _rs=x=>(x>0?'+':(x<0?'−':''))+Utils.formatCurrency(Math.abs(x));
+    const linhaRs=adm?`<div class="flex justify-between text-[10px] font-bold mb-2 px-1"><span class="text-slate-400">Autorizado: <b class="${_corSaldo(rv)}">${_rs(rv)}</b></span><span class="text-amber-400">A autorizar: ≈ ${_rs(rp)}</span></div>`:'';
     return `<div class="colab-card">
       <div class="flex items-center justify-between mb-2"><p class="text-[12px] font-black text-white">${nome}</p><span class="text-sm font-black ${_corSaldo(tot)}">${_fmtSaldo(tot)}</span></div>
       <div class="grid grid-cols-3 gap-2 mb-2">
@@ -886,15 +1064,16 @@ function renderHistoricoMensal(){
         <div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] text-red-400 font-black uppercase mb-0.5">Negativas ✔</p><p class="text-xs font-black text-red-400">${_hm(vn)}</p></div>
         <div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] text-amber-400 font-black uppercase mb-0.5">A validar</p><p class="text-xs font-black text-amber-400">${nPend} dia(s)</p></div>
       </div>
+      ${linhaRs}
       ${adm&&lote.length?`<button onclick="validarLote(${k})" class="w-full mb-2 py-2 rounded-xl bg-emerald-600/20 text-emerald-400 text-[10px] font-black uppercase">Validar ${lote.length} dia(s) pendente(s)</button>`:''}
       <div class="divide-y divide-white/5">${linhas.join('')}</div>
     </div>`;
   }).filter(Boolean);
   // Resumo salarial (perfil colaborador, próprio nome) — só horas validadas pelo ADM
   let topo='';
-  if(AuthService.getRole()==='colaborador'){
-    const meu=String(AuthService.getNome()||'').trim().toLowerCase();
-    const k=Object.keys(resumo).find(n=>String(n).trim().toLowerCase()===meu);
+  if(!adm){
+    const meu=meuNome;
+    const k=Object.keys(resumo).find(n=>_norm(n)===meu);
     if(k){
       const r=resumo[k], ac=r.pos/60*VALOR_HORA, de=r.neg/60*VALOR_HORA, tot=SAL_BASE+ac-de;
       topo=`<div class="colab-card mb-2">
@@ -909,8 +1088,8 @@ function renderHistoricoMensal(){
   }
   el.innerHTML=topo+`<div id="solicBox"></div><div class="flex items-center gap-2 mb-2">
       <input type="month" value="${_histMes}" onchange="setHistMes(this.value)" class="inp" style="max-width:11rem" aria-label="Mês">
-      <p class="text-[9px] text-slate-500 font-bold">Jornada 09:00–21:00 · crédito/débito só vale após validação do ADM</p></div>`
-    +(cards.join('')||`<div class="flex flex-col items-center justify-center py-16 opacity-30"><i class="fas fa-clock text-5xl text-slate-600 mb-4"></i><p class="text-[10px] font-black">Sem registos neste mês</p></div>`);
+      <p class="text-[9px] text-slate-500 font-bold flex-1">Jornada 09:00–21:00 · crédito/débito só vale após validação do ADM</p>${adm?`<button onclick="abrirReparo(-1)" class="px-2 py-1.5 rounded-lg bg-blue-600/25 text-blue-300 text-[9px] font-black uppercase whitespace-nowrap">+ Incluir</button>`:''}</div>`
+    +(cards.join('')||`<div class="flex flex-col items-center justify-center py-16 opacity-30"><i class="fas fa-clock text-5xl text-slate-600 mb-4"></i><p class="text-[10px] font-black">Sem registos neste mês${adm?'':' para '+_escS(AuthService.getNome())}</p></div>`);
   renderSolicBox();
 }
 
@@ -985,6 +1164,7 @@ function renderPorColaborador() {
    RELATÓRIO
 ═══════════════════════════════════ */
 function abrirRelatorio() {
+  if(_restrito()) return;
   const pontos=Store.getPonto().filter(p=>p.tipo!=='SOLICITACAO'), hoje=Utils.todayISO(), agora=new Date();
   let filtrados=pontos, label='Todo o período';
   if(_tabAtual==='hoje')        { filtrados=pontos.filter(p=>p.dataCurta===hoje); label='Hoje — '+Utils.today(); }
