@@ -709,8 +709,8 @@ function _calcSaldoMes(mes){
     const d=dias[dia]; if(!d.sai) return; nDias++;
     const base=new Date(dia+'T00:00:00');
     const e=(d.ent-base)/60000, sm=(d.sai-base)/60000;
-    const p=Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
-    const n=Math.max(0,e-J.ini)+Math.max(0,J.fim-sm);
+    const p=J.modo==='hora'?Math.max(0,sm-e):Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
+    const n=J.modo==='hora'?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sm);
     if(Math.round(p)===0&&Math.round(n)===0) return;
     const av=_vFind(valid,vars,dia);
     if(av&&av.s==='ok'&&av.pos===Math.round(p)&&av.neg===Math.round(n)){ pos+=p; neg+=n; }
@@ -718,7 +718,7 @@ function _calcSaldoMes(mes){
     else { ppos+=p; pneg+=n; nPend++; }
   });
   const fCfg=(Store.getConfig()||{}).jornadaFaltas||{}, jlen=J.fim-J.ini;
-  _diasSemRegistro(regs,mes).forEach(dia=>{ const a=_fFind(fCfg,vars,dia); if(!a){ pneg+=jlen; nPend++; } else if(a.s==='falta'){ neg+=jlen; } });
+  (J.modo==='hora'?[]:_diasSemRegistro(regs,mes,J.dias)).forEach(dia=>{ const a=_fFind(fCfg,vars,dia); if(!a){ pneg+=jlen; nPend++; } else if(a.s==='falta'){ neg+=jlen; } });
   return {pos,neg,ppos,pneg,nPend,nDias};
 }
 function _renderSaldoAtual(){
@@ -726,11 +726,11 @@ function _renderSaldoAtual(){
   if(AuthService.isAdmin()){ card.classList.add('hidden'); return; }
   const mes=Utils.todayISO().slice(0,7), J=_cfgJ(AuthService.getNome());
   const r=_calcSaldoMes(mes);
-  const ac=r.pos/60*J.vh, de=r.neg/60*J.vh, tot=J.sal+ac-de;
+  const ac=r.pos/60*J.vh, de=r.neg/60*J.vh, tot=(J.modo==='hora'?0:J.sal)+ac-de;
   const nomeMes=new Date(mes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
   _set('saldoMes','Saldo atual — '+nomeMes);
   _set('saldoValor',Utils.formatCurrency(tot));
-  _set('saldoDetalhe','Base '+Utils.formatCurrency(J.sal)+'  ·  Ganho + '+Utils.formatCurrency(ac)+'  ·  Abatimento − '+Utils.formatCurrency(de));
+  _set('saldoDetalhe',(J.modo==='hora'?'Por hora · '+Utils.formatCurrency(J.vh)+'/h':'Base '+Utils.formatCurrency(J.sal))+'  ·  Ganho + '+Utils.formatCurrency(ac)+'  ·  Abatimento − '+Utils.formatCurrency(de));
   const pend=document.getElementById('saldoPend');
   if(pend){
     const vp=r.ppos/60*J.vh-r.pneg/60*J.vh;
@@ -809,12 +809,13 @@ function renderLista() {
   const hoje=Utils.todayISO();
   const agora=new Date();
   let pontos=_pontosDoUsuario().filter(p=>p.tipo!=='CAIXA_STATUS'&&p.tipo!=='SOLICITACAO');
+  if(AuthService.isAdmin()&&(_tabAtual==='semana'||_tabAtual==='mes')){ const oc=_ocultosSet(); if(oc.size) pontos=pontos.filter(p=>!oc.has(_norm(p.nome))); }
   if(_tabAtual==='hoje')        pontos=pontos.filter(p=>p.dataCurta===hoje);
   else if(_tabAtual==='semana') { const ini=new Date(agora); ini.setDate(ini.getDate()-6); ini.setHours(0,0,0,0); pontos=pontos.filter(p=>new Date(p.criadoEm||p.dataCurta)>=ini); }
   else if(_tabAtual==='mes')    { const ini=new Date(agora.getFullYear(),agora.getMonth(),1); pontos=pontos.filter(p=>new Date(p.criadoEm||p.dataCurta)>=ini); }
   const el=document.getElementById('listaPonto');
   if(!el) return;
-  if(pontos.length===0){ el.innerHTML=`<div class="flex flex-col items-center justify-center py-16 opacity-30"><i class="fas fa-clock text-5xl text-slate-600 mb-4"></i><p class="text-[10px] font-black uppercase tracking-widest text-slate-600">Nenhum registo</p></div>`; return; }
+  if(pontos.length===0){ el.innerHTML=`<div class="flex flex-col items-center justify-center py-16 opacity-30"><i class="fas fa-clock text-5xl text-slate-600 mb-4"></i><p class="text-[10px] font-black uppercase tracking-widest text-slate-600">Nenhum registo</p></div>`; _addBarraOcultar(el); return; }
   const grupos={};
   pontos.forEach(p=>{ const key=p.dataCurta||p.data||'?'; if(!grupos[key]) grupos[key]=[]; grupos[key].push(p); });
   el.innerHTML=Object.entries(grupos).sort((a,b)=>b[0].localeCompare(a[0])).map(([data,regs])=>{
@@ -878,6 +879,7 @@ function renderLista() {
       <div class="space-y-1.5">${linhas}</div>
     </div>`;
   }).join('');
+  _addBarraOcultar(el);
 }
 
 /* ═══════════════════════════════════
@@ -898,21 +900,56 @@ const _hmm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart
 function _cfgJ(nome){
   const c=(((Store.getConfig()||{}).jornadaCfg)||{})[_norm(nome)]||{};
   const sal=parseFloat(c.sal), vh=parseFloat(c.vh);
-  return {sal:sal>0?sal:SAL_BASE, vh:vh>=0?vh:VALOR_HORA, ini:_toMin(c.ini,JORNADA_INI), fim:_toMin(c.fim,JORNADA_FIM)};
+  return {sal:sal>0?sal:SAL_BASE, vh:vh>=0?vh:VALOR_HORA, ini:_toMin(c.ini,JORNADA_INI), fim:_toMin(c.fim,JORNADA_FIM),
+    modo:c.modo==='hora'?'hora':'mensal', dias:(Array.isArray(c.dias)&&c.dias.length)?c.dias.map(Number):DIAS_TRABALHO};
 }
+// Valor a pagar: mensal = salário ± horas validadas; por hora = horas trabalhadas validadas × valor da hora
+const _aPagarR=x=>x.J.modo==='hora'?(x.pos/60*x.J.vh):(x.J.sal+(x.pos-x.neg)/60*x.J.vh);
 const _fFind=(m,vars,dia)=>{ for(const v of vars){ const a=m[String(v).trim().toLowerCase()+'|'+dia]; if(a) return a; } return null; };
 // Dias de trabalho esperados sem nenhum registro (do 1º registro da pessoa até ontem)
-function _diasSemRegistro(regs,mes){
+function _diasSemRegistro(regs,mes,dias){
+  dias=dias||DIAS_TRABALHO;
   const datas=regs.map(p=>p.dataCurta).filter(Boolean); if(!datas.length) return [];
   const com=new Set(datas), primeiro=datas.slice().sort()[0], hoje=Utils.todayISO(), out=[];
   const [a,m]=mes.split('-').map(Number), ult=new Date(a,m,0).getDate();
   for(let d=1;d<=ult;d++){
     const dia=mes+'-'+String(d).padStart(2,'0');
     if(dia<primeiro||dia>=hoje) continue;
-    if(!DIAS_TRABALHO.includes(new Date(dia+'T12:00').getDay())) continue;
+    if(!dias.includes(new Date(dia+'T12:00').getDay())) continue;
     if(!com.has(dia)) out.push(dia);
   }
   return out;
+}
+// Usuários ocultos pelo ADM (config.jornadaOcultos): somem de Semana, Mês e Histórico Mensal — os registros não são apagados
+const _ocultosSet=()=>new Set(Object.keys(((Store.getConfig()||{}).jornadaOcultos)||{}));
+const _oculto=nome=>_ocultosSet().has(_norm(nome));
+function _addBarraOcultar(el){
+  if(!AuthService.isAdmin()||!(_tabAtual==='semana'||_tabAtual==='mes')) return;
+  const n=_ocultosSet().size;
+  el.insertAdjacentHTML('afterbegin',`<div class="flex justify-end mb-2"><button onclick="abrirOcultos()" class="px-2 py-1.5 rounded-lg bg-slate-700/40 text-slate-300 text-[9px] font-black uppercase">Ocultar usuários${n?' ('+n+')':''}</button></div>`);
+}
+function abrirOcultos(){
+  if(!AuthService.isAdmin()) return;
+  const oc=_ocultosSet(), g={};
+  Store.getPonto().filter(p=>p.nome&&['ENTRADA','SAÍDA','SOLICITACAO','CAIXA_FECHAMENTO','SANGRIA','RETIRADA'].includes(p.tipo)).forEach(p=>{ const k=_norm(p.nome); (g[k]=g[k]||{c:{}}); g[k].c[p.nome]=(g[k].c[p.nome]||0)+1; });
+  oc.forEach(k=>{ g[k]=g[k]||{c:{[k]:1}}; });
+  const lista=Object.entries(g).map(([k,v])=>({k,nome:Object.keys(v.c).sort((a,b)=>v.c[b]-v.c[a])[0]})).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
+  const ov=document.createElement('div'); ov.id='ocOv';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:90;overflow:auto;padding:16px';
+  ov.innerHTML=`<div class="colab-card" style="max-width:420px;margin:0 auto;background:#0c101a">
+    <p class="text-[12px] font-black text-white mb-1">Ocultar usuários do histórico</p>
+    <p class="text-[9px] text-slate-500 font-bold mb-3">Marcados somem de Semana, Mês e Histórico Mensal (e da folha). Os registros não são apagados; desmarque para voltar.</p>
+    ${lista.map(x=>`<label class="flex items-center gap-2 py-1.5 text-[11px] text-slate-200 font-bold"><input type="checkbox" data-k="${_escS(x.k)}" ${oc.has(x.k)?'checked':''}> ${_escS(x.nome)}</label>`).join('')||'<p class="text-[10px] text-slate-500">Sem usuários no ponto.</p>'}
+    <div class="flex gap-2 mt-3"><button onclick="document.getElementById('ocOv').remove()" class="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300 text-[10px] font-black uppercase">Cancelar</button>
+    <button onclick="salvarOcultos()" class="flex-1 py-2 rounded-xl bg-emerald-600/30 text-emerald-400 text-[10px] font-black uppercase">Salvar</button></div></div>`;
+  document.body.appendChild(ov);
+}
+function salvarOcultos(){
+  if(!AuthService.isAdmin()) return;
+  const marcados=[...document.querySelectorAll('#ocOv input[type=checkbox]')].filter(i=>i.checked).map(i=>i.dataset.k);
+  Store.mutateConfig(c=>{ const antigo=c.jornadaOcultos||{}; c.jornadaOcultos={}; marcados.forEach(k=>{ c.jornadaOcultos[k]=antigo[k]||{por:AuthService.getNome(),em:new Date().toISOString()}; }); });
+  document.getElementById('ocOv')?.remove();
+  renderLista(); UIService.showToast('Histórico atualizado',marcados.length+' usuário(s) oculto(s)','success');
 }
 const _fechamentos=()=>((Store.getConfig()||{}).jornadaFechamentos)||{};
 const _mesFechado=m=>!!_fechamentos()[m];
@@ -982,7 +1019,7 @@ function fecharMes(){
   if(!r||r.mes!==_histMes||_mesFechado(_histMes)) return;
   if(r.nPend){ UIService.showToast('Há '+r.nPend+' pendência(s)','Valide os dias e decida os dias sem registro antes de fechar','error'); return; }
   if(_histMes>=Utils.todayISO().slice(0,7)&&!confirm('Este mês ainda não terminou. Fechar mesmo assim?')) return;
-  const itens=Object.entries(r.itens).map(([nome,x])=>({nome,pos:Math.round(x.pos),neg:Math.round(x.neg),sal:x.J.sal,vh:x.J.vh,aPagar:+(x.J.sal+(x.pos-x.neg)/60*x.J.vh).toFixed(2)}));
+  const itens=Object.entries(r.itens).map(([nome,x])=>({nome,pos:Math.round(x.pos),neg:Math.round(x.neg),sal:x.J.sal,vh:x.J.vh,modo:x.J.modo,aPagar:+_aPagarR(x).toFixed(2)}));
   const total=+itens.reduce((t,x)=>t+x.aPagar,0).toFixed(2);
   if(!confirm('Fechar '+_histMes+'?\nTotal a pagar: '+Utils.formatCurrency(total)+'\nDepois não dá para validar nem alterar o mês (você pode reabrir).')) return;
   Store.mutateConfig(c=>{ c.jornadaFechamentos=c.jornadaFechamentos||{}; c.jornadaFechamentos[_histMes]={por:AuthService.getNome(),em:new Date().toISOString(),itens,total}; });
@@ -995,29 +1032,47 @@ function reabrirMes(){
   renderHistoricoMensal();
 }
 // Salário, R$/h e jornada por colaborador
+function _cfgJToggle(){
+  const hora=document.getElementById('cj-modo').value==='hora';
+  ['cj-mensal','cj-dias'].forEach(id=>{ const e=document.getElementById(id); if(e) e.style.display=hora?'none':'block'; });
+  const l=document.getElementById('cj-vhl'); if(l) l.textContent=hora?'Valor da hora trabalhada (R$)':'Valor por hora acima/abaixo da jornada (R$)';
+}
 function abrirCfgJ(ci){
   if(!AuthService.isAdmin()) return;
   const nome=_hcList[ci]; if(!nome) return; const J=_cfgJ(nome);
+  const dn=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
   const ov=document.createElement('div'); ov.id='cfgjOv'; ov.dataset.nome=nome;
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:90;overflow:auto;padding:16px';
   ov.innerHTML=`<div class="colab-card" style="max-width:420px;margin:0 auto;background:#0c101a">
-    <p class="text-[12px] font-black text-white mb-3">Salário e jornada — ${_escS(nome)}</p>
-    <label class="text-[9px] text-slate-400 font-bold">Salário base (R$)</label><input id="cj-sal" class="inp" inputmode="decimal" value="${String(J.sal).replace('.',',')}">
-    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Valor por hora (R$)</label><input id="cj-vh" class="inp" inputmode="decimal" value="${String(J.vh).replace('.',',')}">
-    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Entrada da jornada</label><input id="cj-ini" type="time" class="inp" value="${_hmm(J.ini)}">
-    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Saída da jornada</label><input id="cj-fim" type="time" class="inp" value="${_hmm(J.fim)}">
+    <p class="text-[12px] font-black text-white mb-3">Pagamento e jornada — ${_escS(nome)}</p>
+    <label class="text-[9px] text-slate-400 font-bold">Tipo de pagamento</label>
+    <select id="cj-modo" class="inp" onchange="_cfgJToggle()"><option value="mensal" ${J.modo!=='hora'?'selected':''}>Mensal (salário ± horas fora da jornada)</option><option value="hora" ${J.modo==='hora'?'selected':''}>Por hora trabalhada</option></select>
+    <label id="cj-vhl" class="text-[9px] text-slate-400 font-bold mt-2 block">Valor por hora (R$)</label><input id="cj-vh" class="inp" inputmode="decimal" value="${String(J.vh).replace('.',',')}">
+    <div id="cj-mensal">
+      <label class="text-[9px] text-slate-400 font-bold mt-2 block">Salário base (R$)</label><input id="cj-sal" class="inp" inputmode="decimal" value="${String(J.sal).replace('.',',')}">
+      <label class="text-[9px] text-slate-400 font-bold mt-2 block">Entrada da jornada</label><input id="cj-ini" type="time" class="inp" value="${_hmm(J.ini)}">
+      <label class="text-[9px] text-slate-400 font-bold mt-2 block">Saída da jornada</label><input id="cj-fim" type="time" class="inp" value="${_hmm(J.fim)}">
+    </div>
+    <div id="cj-dias"><p class="text-[9px] text-slate-400 font-bold mt-2 mb-1">Dias de trabalho (folga = desmarcado)</p>
+      <div class="flex flex-wrap gap-2">${dn.map((d,i)=>`<label class="text-[10px] text-slate-300 font-bold"><input type="checkbox" id="cj-d${i}" ${J.dias.includes(i)?'checked':''}> ${d}</label>`).join('')}</div></div>
     <div class="flex gap-2 mt-3"><button onclick="document.getElementById('cfgjOv').remove()" class="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300 text-[10px] font-black uppercase">Cancelar</button>
     <button onclick="salvarCfgJ()" class="flex-1 py-2 rounded-xl bg-emerald-600/30 text-emerald-400 text-[10px] font-black uppercase">Salvar</button></div></div>`;
-  document.body.appendChild(ov);
+  document.body.appendChild(ov); _cfgJToggle();
 }
 function salvarCfgJ(){
   if(!AuthService.isAdmin()) return;
   const ov=document.getElementById('cfgjOv'); if(!ov) return;
-  const n=x=>parseFloat(String(document.getElementById(x).value).replace(',','.'));
-  const sal=n('cj-sal'), vh=n('cj-vh'), ini=document.getElementById('cj-ini').value, fim=document.getElementById('cj-fim').value;
-  if(!(sal>0)||!(vh>=0)||!ini||!fim||_toMin(fim,0)<=_toMin(ini,0)){ UIService.showToast('Confira os valores','Salário > 0, valor/h ≥ 0 e saída depois da entrada','error'); return; }
+  const g=id=>document.getElementById(id), n=id=>parseFloat(String(g(id).value).replace(',','.'));
+  const modo=g('cj-modo').value, vh=n('cj-vh'), sal=n('cj-sal'), ini=g('cj-ini').value, fim=g('cj-fim').value;
+  const dias=[0,1,2,3,4,5,6].filter(d=>g('cj-d'+d).checked);
+  if(modo==='hora'){
+    if(!(vh>0)){ UIService.showToast('Informe o valor da hora','Maior que zero','error'); return; }
+  }else{
+    if(!(sal>0)||!(vh>=0)||!ini||!fim||_toMin(fim,0)<=_toMin(ini,0)){ UIService.showToast('Confira os valores','Salário > 0, valor/h ≥ 0 e saída depois da entrada','error'); return; }
+    if(!dias.length){ UIService.showToast('Marque ao menos 1 dia de trabalho','','error'); return; }
+  }
   const k=_norm(ov.dataset.nome);
-  Store.mutateConfig(c=>{ c.jornadaCfg=c.jornadaCfg||{}; c.jornadaCfg[k]={sal,vh,ini,fim}; });
+  Store.mutateConfig(c=>{ c.jornadaCfg=c.jornadaCfg||{}; c.jornadaCfg[k]={modo,vh,sal:sal>0?sal:'',ini:ini||'',fim:fim||'',dias}; });
   ov.remove(); renderHistoricoMensal();
 }
 // Unificar nomes (ex.: "gih" → "Gisele") em todos os registros + validações e faltas já decididas
@@ -1236,7 +1291,8 @@ function renderHistoricoMensal(){
   const _pendSol=new Set(_solicitacoes().filter(s=>!s.cancelado&&s.status==='pendente'&&_norm(s.por)===meuNome).map(s=>s.dia));
   const valid=(Store.getConfig()||{}).jornadaValid||{};
   _hvList=[]; _hvLote=[]; _hfList=[]; _hfLote=[]; _hcList=[]; let nPendTot=0;
-  const pontos=_pontosDoUsuario().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm);
+  const _oc=adm?_ocultosSet():new Set();
+  const pontos=_pontosDoUsuario().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm&&!_oc.has(_norm(p.nome)));
   // Agrupa por nome normalizado (acento/caixa/espaço) — "joão" e "João " viram a mesma pessoa
   const grupos={};
   pontos.forEach(p=>{ const k=_norm(p.nome); (grupos[k]=grupos[k]||{cont:{},regs:[]}); grupos[k].regs.push(p); grupos[k].cont[p.nome]=(grupos[k].cont[p.nome]||0)+1; });
@@ -1273,8 +1329,9 @@ function renderHistoricoMensal(){
       dCount++;
       const base=new Date(dia+'T00:00:00');
       const e=(d.ent-base)/60000, sMin=(d.sai-base)/60000;
-      const p=Math.max(0,J.ini-e)+Math.max(0,sMin-J.fim);
-      const n=Math.max(0,e-J.ini)+Math.max(0,J.fim-sMin);
+      const hor=J.modo==='hora';
+      const p=hor?Math.max(0,sMin-e):Math.max(0,J.ini-e)+Math.max(0,sMin-J.fim);
+      const n=hor?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sMin);
       const saldo=p-n;
       let st='zero', av=_vFind(valid,vars,dia);
       if(Math.round(p)!==0||Math.round(n)!==0){
@@ -1297,13 +1354,13 @@ function renderHistoricoMensal(){
         const v=saldo/60*J.vh;
         reais=`<span class="block text-[8px] font-bold ${st==='ok'?_corSaldo(saldo):'text-slate-600'}">${st==='ok'?'':'≈ '}${v>0?'+':(v<0?'−':'')}${Utils.formatCurrency(Math.abs(v))}</span>`;
       }
-      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}</span><span class="font-black text-right ${cor}">${_fmtSaldo(saldo)}${reais}</span><span class="w-24 text-right">${aviso}${acao}${btn}</span></div>`;
+      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}</span><span class="font-black text-right ${cor}">${hor?_hm(saldo):_fmtSaldo(saldo)}${reais}</span><span class="w-24 text-right">${aviso}${acao}${btn}</span></div>`;
     });
     // Dias de trabalho sem nenhum registro: o ADM abona ou não
     const ativoCad=!_usuariosAtivos().length||_usuariosAtivos().some(u=>_norm(u.nome)===_norm(nome));
     const fCfg=(Store.getConfig()||{}).jornadaFaltas||{}, jlen=J.fim-J.ini;
     const faltaIt=[], faltaLote=[];
-    if(ativoCad) _diasSemRegistro(regs,_histMes).forEach(dia=>{
+    if(ativoCad&&J.modo!=='hora') _diasSemRegistro(regs,_histMes,J.dias).forEach(dia=>{
       const dd=new Date(dia+'T12:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'});
       const a=_fFind(fCfg,vars,dia), fi=_hfList.push([nome,dia])-1;
       let txt='—', cls='text-slate-500', acao='';
@@ -1322,21 +1379,28 @@ function renderHistoricoMensal(){
     const tot=vp-vn;
     const rv=(vp-vn)/60*J.vh, rp=(pp-pn)/60*J.vh;
     const _rs=x=>(x>0?'+':(x<0?'−':''))+Utils.formatCurrency(Math.abs(x));
-    const aPagar=J.sal+rv;
-    const linhaRs=adm?`<div class="bg-slate-900/60 rounded-xl p-3 mb-2 text-[10px] font-bold space-y-1">
+    const aPagar=J.modo==='hora'?rv:J.sal+rv;
+    const linhaRsM=adm?`<div class="bg-slate-900/60 rounded-xl p-3 mb-2 text-[10px] font-bold space-y-1">
         <div class="flex justify-between"><span class="text-slate-400">Salário base</span><span class="text-white">${Utils.formatCurrency(J.sal)}</span></div>
         <div class="flex justify-between"><span class="text-slate-400">Ganho/abatimento autorizado</span><span class="${_corSaldo(rv)}">${_rs(rv)}</span></div>
         <div class="flex justify-between pt-1 border-t border-white/10 text-[12px]"><span class="text-white font-black">Valor a pagar</span><span class="text-white font-black">${Utils.formatCurrency(aPagar)}</span></div>
         ${(pp||pn)?`<div class="flex justify-between text-amber-400"><span>A autorizar (${nPend} dia(s))</span><span>≈ ${_rs(rp)}</span></div>`:''}
       </div>`:'';
+    const _cl={emerald:'text-emerald-400',red:'text-red-400',amber:'text-amber-400',blue:'text-blue-400'};
+    const _box=(c,t,v)=>`<div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] ${_cl[c]} font-black uppercase mb-0.5">${t}</p><p class="text-xs font-black ${_cl[c]}">${v}</p></div>`;
+    const gridHtml=`<div class="grid grid-cols-3 gap-2 mb-2">${J.modo==='hora'
+      ?_box('emerald','Horas ✔',_hm(vp))+_box('amber','A validar',nPend+' dia(s)')+_box('blue','Dias',dCount)
+      :_box('emerald','Positivas ✔',_hm(vp))+_box('red','Negativas ✔',_hm(vn))+_box('amber','A validar',nPend+' dia(s)')}</div>`;
+    const linhaRs=(adm&&J.modo==='hora')?`<div class="bg-slate-900/60 rounded-xl p-3 mb-2 text-[10px] font-bold space-y-1">
+        <div class="flex justify-between"><span class="text-slate-400">Valor da hora</span><span class="text-white">${Utils.formatCurrency(J.vh)}</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Horas validadas</span><span class="text-white">${_hm(vp)}</span></div>
+        <div class="flex justify-between pt-1 border-t border-white/10 text-[12px]"><span class="text-white font-black">Valor a pagar</span><span class="text-white font-black">${Utils.formatCurrency(aPagar)}</span></div>
+        ${pp?`<div class="flex justify-between text-amber-400"><span>A autorizar (${nPend} dia(s))</span><span>≈ ${Utils.formatCurrency(pp/60*J.vh)}</span></div>`:''}
+      </div>`:linhaRsM;
     return `<div class="colab-card">
-      <div class="flex items-center justify-between mb-2"><p class="text-[12px] font-black text-white">${nome}${adm?` <button onclick="abrirCfgJ(${_hcList.push(nome)-1})" class="text-slate-400 px-1" title="Salário e jornada">⚙</button>`:''}</p><span class="text-sm font-black ${_corSaldo(tot)}">${_fmtSaldo(tot)}</span></div>
-      ${adm?`<p class="text-[9px] text-slate-500 font-bold mb-2">Jornada ${_hmm(J.ini)}–${_hmm(J.fim)} · ${Utils.formatCurrency(J.vh)}/h</p>`:''}
-      <div class="grid grid-cols-3 gap-2 mb-2">
-        <div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] text-emerald-400 font-black uppercase mb-0.5">Positivas ✔</p><p class="text-xs font-black text-emerald-400">${_hm(vp)}</p></div>
-        <div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] text-red-400 font-black uppercase mb-0.5">Negativas ✔</p><p class="text-xs font-black text-red-400">${_hm(vn)}</p></div>
-        <div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] text-amber-400 font-black uppercase mb-0.5">A validar</p><p class="text-xs font-black text-amber-400">${nPend} dia(s)</p></div>
-      </div>
+      <div class="flex items-center justify-between mb-2"><p class="text-[12px] font-black text-white">${nome}${adm?` <button onclick="abrirCfgJ(${_hcList.push(nome)-1})" class="text-slate-400 px-1" title="Salário e jornada">⚙</button>`:''}</p><span class="text-sm font-black ${_corSaldo(tot)}">${J.modo==='hora'?_hm(vp):_fmtSaldo(tot)}</span></div>
+      ${adm?`<p class="text-[9px] text-slate-500 font-bold mb-2">${J.modo==='hora'?'Por hora trabalhada':'Jornada '+_hmm(J.ini)+'–'+_hmm(J.fim)} · ${Utils.formatCurrency(J.vh)}/h</p>`:''}
+      ${gridHtml}
       ${linhaRs}
       ${adm&&lote.length?`<button onclick="validarLote(${k})" class="w-full mb-2 py-2 rounded-xl bg-emerald-600/20 text-emerald-400 text-[10px] font-black uppercase">Validar ${lote.length} dia(s) pendente(s)${nSusp?' · '+nSusp+' ⚠ à parte':''}</button>`:(adm&&nSusp?`<p class="text-[9px] text-amber-400 font-bold mb-2">${nSusp} dia(s) suspeito(s) ⚠ (menos de 1h) — valide um a um</p>`:'')}
       ${adm&&faltaLote.length?`<button onclick="abonarTodas(${kf})" class="w-full mb-2 py-2 rounded-xl bg-blue-600/20 text-blue-300 text-[10px] font-black uppercase">Abonar ${faltaLote.length} dia(s) sem registro</button>`:''}
@@ -1348,7 +1412,7 @@ function renderHistoricoMensal(){
   if(adm){
     const nomesR=Object.keys(resumo);
     if(nomesR.length){
-      const totPagar=nomesR.reduce((t,n)=>t+resumo[n].J.sal+(resumo[n].pos-resumo[n].neg)/60*resumo[n].J.vh,0);
+      const totPagar=nomesR.reduce((t,n)=>t+_aPagarR(resumo[n]),0);
       const totPend=nomesR.reduce((t,n)=>t+(resumo[n].ppos-resumo[n].pneg)/60*resumo[n].J.vh,0);
       topo=`<div class="colab-card mb-2">
         <p class="text-[8px] text-slate-500 font-black uppercase mb-2">Folha do mês (${nomesR.length} colaborador(es))</p>
@@ -1362,7 +1426,13 @@ function renderHistoricoMensal(){
     const k=Object.keys(resumo).find(n=>_norm(n)===meu);
     if(k){
       const r=resumo[k], ac=r.pos/60*r.J.vh, de=r.neg/60*r.J.vh, tot=r.J.sal+ac-de;
-      topo=`<div class="colab-card mb-2">
+      topo=r.J.modo==='hora'?`<div class="colab-card mb-2">
+        <p class="text-[8px] text-slate-500 font-black uppercase mb-2">Resumo do mês (horas validadas pelo ADM)</p>
+        <div class="flex justify-between text-[11px] py-1"><span class="text-slate-400 font-bold">Horas trabalhadas</span><span class="text-white font-black">${_hm(r.pos)}</span></div>
+        <div class="flex justify-between text-[11px] py-1"><span class="text-slate-400 font-bold">Valor da hora</span><span class="text-white font-black">${Utils.formatCurrency(r.J.vh)}</span></div>
+        <div class="flex justify-between text-[13px] py-2 mt-1 border-t border-white/10"><span class="text-white font-black">Total estimado</span><span class="text-white font-black">${Utils.formatCurrency(r.pos/60*r.J.vh)}</span></div>
+        ${r.ppos?`<p class="text-[9px] text-amber-400 font-bold">Aguardando validação do ADM: ${_hm(r.ppos)} (ainda não incluídas)</p>`:''}
+      </div>`:`<div class="colab-card mb-2">
         <p class="text-[8px] text-slate-500 font-black uppercase mb-2">Resumo do mês (horas validadas pelo ADM)</p>
         <div class="flex justify-between text-[11px] py-1"><span class="text-slate-400 font-bold">Salário base</span><span class="text-white font-black">${Utils.formatCurrency(r.J.sal)}</span></div>
         <div class="flex justify-between text-[11px] py-1"><span class="text-emerald-400 font-bold">Acréscimo (${_hm(r.pos)} × ${Utils.formatCurrency(r.J.vh)}/h)</span><span class="text-emerald-400 font-black">+ ${Utils.formatCurrency(ac)}</span></div>
