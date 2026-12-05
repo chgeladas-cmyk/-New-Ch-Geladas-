@@ -119,6 +119,9 @@
   }
 
   // ─── CRUD ────────────────────────────────────────────────────────
+  // Nome normalizado (ignora maiúsculas/minúsculas e espaços); cobre usuários antigos sem nomeNorm
+  const _norm = u => String((u && (u.nomeNorm || u.nome)) || '').trim().toLowerCase();
+
   async function criarUsuario({ nome, role, senha, pin }) {
     const credencial = senha || pin;
     const perfilDinamico = window.CH?.PermissoesService?.getPerfil(role);
@@ -128,14 +131,15 @@
 
     const users     = _loadUsers();
     const senhaHash = await CryptoService.sha256(String(credencial).trim());
-    const nomeNorm  = nome.trim().toLowerCase();
+    const nomeNorm  = String(nome || '').trim().toLowerCase();
+    if (!nomeNorm) throw new Error('Informe o nome do usuario');
 
-    if (users.find(u => u.nomeNorm === nomeNorm && u.ativo !== false))
+    if (users.find(u => _norm(u) === nomeNorm && u.ativo !== false))
       throw new Error('Ja existe um usuario ativo com este nome');
 
     const user = {
       id:        Utils.generateId(),
-      nome:      nome.trim(),
+      nome:      String(nome).trim(),
       nomeNorm,
       role,
       senhaHash,
@@ -155,6 +159,16 @@
     const users = _loadUsers();
     const idx   = users.findIndex(u => u.id === id);
     if (idx < 0) throw new Error('Usuario ' + id + ' nao encontrado');
+    // Renomear mantém nomeNorm em dia; renomear/reativar não pode duplicar nome de outro usuário ativo
+    if (campos.nome !== undefined) {
+      const n = String(campos.nome).trim();
+      if (!n) throw new Error('Informe o nome do usuario');
+      campos.nome = n; campos.nomeNorm = n.toLowerCase();
+    }
+    const alvoNorm = campos.nomeNorm || _norm(users[idx]);
+    const ficaAtivo = campos.ativo !== undefined ? campos.ativo !== false : users[idx].ativo !== false;
+    if (ficaAtivo && users.some((u, i) => i !== idx && u.ativo !== false && _norm(u) === alvoNorm))
+      throw new Error('Ja existe um usuario ativo com este nome');
     const novaCred = campos.senha || campos.pin;
     if (novaCred) {
       campos.senhaHash = await CryptoService.sha256(String(novaCred).trim());
@@ -181,7 +195,7 @@
     const users    = _loadUsers();
     const nomeNorm = nome.trim().toLowerCase();
     const user     = users.find(u =>
-      u.ativo && u.nomeNorm === nomeNorm &&
+      u.ativo && _norm(u) === nomeNorm &&
       (u.senhaHash === hash || u.pinHash === hash)
     );
     if (user) return { id: user.id, nome: user.nome, role: user.role };
