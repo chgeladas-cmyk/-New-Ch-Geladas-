@@ -143,8 +143,7 @@ body{background-image:radial-gradient(ellipse at 50% 0%,rgba(16,185,129,.04) 0%,
     <!-- REGISTAR PONTO -->
     <div class="bg-slate-900/40 border border-white/5 rounded-3xl p-5">
       <label class="label mb-3">Nome do Colaborador</label>
-      <input type="text" id="nomeColaborador" class="inp mb-4" placeholder="Digite o nome..." list="nomesSugestoes">
-      <datalist id="nomesSugestoes"></datalist>
+      <select id="nomeColaborador" class="inp mb-4"><option value="">Selecione o colaborador…</option></select>
       <div class="grid grid-cols-2 gap-3">
         <button onclick="registarPonto('ENTRADA')" class="btn-entrada">
           <i class="fas fa-sign-in-alt text-2xl"></i><span>Entrada</span>
@@ -369,7 +368,7 @@ body{background-image:radial-gradient(ellipse at 50% 0%,rgba(16,185,129,.04) 0%,
     <input type="hidden" id="editPontoId">
     <div>
       <label class="label !text-blue-400">Nome do Colaborador</label>
-      <input type="text" id="editPontoNome" class="inp" placeholder="Nome">
+      <select id="editPontoNome" class="inp"></select>
     </div>
     <div class="grid grid-cols-2 gap-3">
       <div>
@@ -464,6 +463,29 @@ const _restrito=()=>{
   return !window.CH?.PermissoesService?.temAcessoCompleto?.(AuthService.getRole(),'ponto');
 };
 const _meuNorm=()=>_norm(AuthService.getNome());
+// Nome canônico = exatamente como está no cadastro de Usuários (ex.: "Ester", nunca "ester")
+function _usuariosAtivos(){ try{ return (window.CH?.UserService?.getUsuarios?.({apenasAtivos:true})||[]).filter(u=>u&&u.nome); }catch(_){ return []; } }
+function _nomeCadastrado(txt){
+  const us=_usuariosAtivos(); if(!us.length) return {ok:true,nome:String(txt||'').trim()};   // cadastro não carregado: não bloqueia
+  const u=us.find(x=>_norm(x.nome)===_norm(txt));
+  return u?{ok:true,nome:u.nome}:{ok:false,nome:String(txt||'').trim()};
+}
+function _preencherSelectNome(id,atual){
+  const sel=document.getElementById(id); if(!sel) return;
+  const nomes=_usuariosAtivos().map(u=>u.nome).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  sel.innerHTML='';
+  const add=(v,t)=>{ const o=document.createElement('option'); o.value=v; o.textContent=t; sel.appendChild(o); };
+  if(id==='nomeColaborador') add('','Selecione o colaborador…');
+  nomes.forEach(n=>add(n,n));
+  if(atual&&!nomes.some(n=>_norm(n)===_norm(atual))) add(atual,atual+' (não cadastrado)');
+  if(atual){ const m=[...sel.options].find(o=>_norm(o.value)===_norm(atual)); if(m) sel.value=m.value; }
+}
+// Histórico de auditoria: guarda as últimas alterações do registro (não só a última)
+function _marcarAnterior(p){
+  const a={nome:p.nome,tipo:p.tipo,hora:p.hora,dataCurta:p.dataCurta};
+  p._historico=(p._historico||[]).concat([{...a,em:new Date().toISOString(),por:AuthService.getNome()}]).slice(-10);
+  p._anterior=a;
+}
 // Registro é do usuário logado? (nome normalizado: sem acento/caixa/espaço duplo)
 const _ehMeu=p=>{
   const me=_meuNorm(); if(!me||!p) return false;
@@ -527,8 +549,7 @@ function init() {
 function _configurarEscopo(){
   if(!_restrito()) return;
   const inp=document.getElementById('nomeColaborador');
-  if(inp){ inp.value=AuthService.getNome(); inp.readOnly=true; inp.removeAttribute('list'); inp.style.opacity='.8'; }
-  document.getElementById('nomesSugestoes')?.remove();
+  if(inp){ const n=String(AuthService.getNome()||''); inp.innerHTML=''; const o=document.createElement('option'); o.value=n; o.textContent=n; inp.appendChild(o); inp.value=n; inp.disabled=true; inp.style.opacity='.8'; }
   document.getElementById('btnRelatorio')?.classList.add('hidden');
   document.querySelectorAll('.tab-btn').forEach(b=>{ if((b.getAttribute('onclick')||'').includes("'colaboradores'")) b.classList.add('hidden'); });
 }
@@ -553,17 +574,37 @@ function _atualizarData() {
 
 function preencherSugestoes() {
   if(_restrito()) return;
-  const nomes=[...new Set(Store.getPonto().map(p=>p.nome).filter(Boolean))];
-  const dl=document.getElementById('nomesSugestoes');
-  if(dl) dl.innerHTML=nomes.map(n=>`<option value="${n}">`).join('');
+  const us=_usuariosAtivos().map(u=>u.nome);
+  const nomes=[...new Set(us.length?us:Store.getPonto().map(p=>p.nome).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const sel=document.getElementById('nomeColaborador'); if(!sel) return;
+  const chave=nomes.join('|'); if(sel.dataset.k===chave) return;   // só refaz se a lista mudou (não fecha o seletor aberto)
+  const atual=sel.value; sel.dataset.k=chave; sel.innerHTML='';
+  const o0=document.createElement('option'); o0.value=''; o0.textContent='Selecione o colaborador…'; sel.appendChild(o0);
+  nomes.forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=n; sel.appendChild(o); });
+  if(nomes.includes(atual)) sel.value=atual;
 }
 
 /* ═══════════════════════════════════
    REGISTAR PONTO
 ═══════════════════════════════════ */
+let _regTrava=0;
 function registarPonto(tipo) {
-  const nome=_restrito()?String(AuthService.getNome()||'').trim():(document.getElementById('nomeColaborador')?.value||'').trim();
-  if(!nome){ UIService.showToast('Nome obrigatório','Informe o colaborador','error'); document.getElementById('nomeColaborador')?.focus(); return; }
+  if(Date.now()-_regTrava<1500) return;   // anti duplo toque (a trava só arma depois que o registro passa nas validações)
+  let nome=_restrito()?String(AuthService.getNome()||'').trim():(document.getElementById('nomeColaborador')?.value||'').trim();
+  if(!nome){ UIService.showToast('Nome obrigatório','Selecione o colaborador','error'); document.getElementById('nomeColaborador')?.focus(); return; }
+  const _cad=_nomeCadastrado(nome);
+  if(!_cad.ok && !_restrito()){ UIService.showToast('Usuário não cadastrado','Escolha o nome exatamente como está em Usuários','error'); return; }
+  nome=_cad.nome;
+  // Sequência entrada → saída: olha a última batida válida da pessoa
+  const me=_norm(nome), hoje=Utils.todayISO(), dm=d=>String(d||'').split('-').reverse().join('/');
+  const ult=Store.getPonto().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm&&_norm(p.nome)===me)
+    .sort((a,b)=>b.criadoEm.localeCompare(a.criadoEm))[0];
+  if(tipo==='ENTRADA'&&ult&&ult.tipo==='ENTRADA'){
+    if(ult.dataCurta===hoje){ UIService.showToast('Entrada já registrada',nome+' entrou às '+ult.hora+'. Registre a SAÍDA.','error'); return; }
+    if(!confirm(nome+' ficou sem SAÍDA em '+dm(ult.dataCurta)+' (entrada '+ult.hora+').\nRegistrar nova entrada mesmo assim?\nDepois peça a correção da saída anterior.')) return;
+  }
+  if(tipo==='SAÍDA'&&(!ult||ult.tipo!=='ENTRADA')){ UIService.showToast('Sem entrada aberta','Registre a ENTRADA antes da saída (ou peça a correção)','error'); return; }
+  _regTrava=Date.now();
   const agora=new Date();
   const reg={
     id:        Utils.generateId(),
@@ -648,6 +689,7 @@ function renderColabsHoje() {
    Salário base + ganho − abatimento, só com dias AUTORIZADOS pelo ADM
    (mesma regra do Histórico Mensal). Dias pendentes aparecem à parte. */
 function _calcSaldoMes(mes){
+  const J=_cfgJ(AuthService.getNome());
   const regs=_pontosDoUsuario().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm&&_ehMeu(p))
     .sort((a,b)=>a.criadoEm.localeCompare(b.criadoEm));
   const vars=[...new Set(regs.map(p=>p.nome))];
@@ -667,29 +709,31 @@ function _calcSaldoMes(mes){
     const d=dias[dia]; if(!d.sai) return; nDias++;
     const base=new Date(dia+'T00:00:00');
     const e=(d.ent-base)/60000, sm=(d.sai-base)/60000;
-    const p=Math.max(0,JORNADA_INI-e)+Math.max(0,sm-JORNADA_FIM);
-    const n=Math.max(0,e-JORNADA_INI)+Math.max(0,JORNADA_FIM-sm);
+    const p=Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
+    const n=Math.max(0,e-J.ini)+Math.max(0,J.fim-sm);
     if(Math.round(p)===0&&Math.round(n)===0) return;
     const av=_vFind(valid,vars,dia);
     if(av&&av.s==='ok'&&av.pos===Math.round(p)&&av.neg===Math.round(n)){ pos+=p; neg+=n; }
     else if(av&&av.s==='no'&&av.pos===Math.round(p)&&av.neg===Math.round(n)){ /* rejeitado: não conta */ }
     else { ppos+=p; pneg+=n; nPend++; }
   });
+  const fCfg=(Store.getConfig()||{}).jornadaFaltas||{}, jlen=J.fim-J.ini;
+  _diasSemRegistro(regs,mes).forEach(dia=>{ const a=_fFind(fCfg,vars,dia); if(!a){ pneg+=jlen; nPend++; } else if(a.s==='falta'){ neg+=jlen; } });
   return {pos,neg,ppos,pneg,nPend,nDias};
 }
 function _renderSaldoAtual(){
   const card=document.getElementById('cardSaldo'); if(!card) return;
   if(AuthService.isAdmin()){ card.classList.add('hidden'); return; }
-  const mes=Utils.todayISO().slice(0,7);
+  const mes=Utils.todayISO().slice(0,7), J=_cfgJ(AuthService.getNome());
   const r=_calcSaldoMes(mes);
-  const ac=r.pos/60*VALOR_HORA, de=r.neg/60*VALOR_HORA, tot=SAL_BASE+ac-de;
+  const ac=r.pos/60*J.vh, de=r.neg/60*J.vh, tot=J.sal+ac-de;
   const nomeMes=new Date(mes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
   _set('saldoMes','Saldo atual — '+nomeMes);
   _set('saldoValor',Utils.formatCurrency(tot));
-  _set('saldoDetalhe','Base '+Utils.formatCurrency(SAL_BASE)+'  ·  Ganho + '+Utils.formatCurrency(ac)+'  ·  Abatimento − '+Utils.formatCurrency(de));
+  _set('saldoDetalhe','Base '+Utils.formatCurrency(J.sal)+'  ·  Ganho + '+Utils.formatCurrency(ac)+'  ·  Abatimento − '+Utils.formatCurrency(de));
   const pend=document.getElementById('saldoPend');
   if(pend){
-    const vp=r.ppos/60*VALOR_HORA-r.pneg/60*VALOR_HORA;
+    const vp=r.ppos/60*J.vh-r.pneg/60*J.vh;
     if(r.nPend){ pend.textContent='⏳ '+r.nPend+' dia(s) aguardando o ADM: ≈ '+(vp>0?'+ ':(vp<0?'− ':''))+Utils.formatCurrency(Math.abs(vp))+' (não incluído)'; pend.classList.remove('hidden'); }
     else pend.classList.add('hidden');
   }
@@ -846,7 +890,32 @@ function renderLista() {
    Por dia usa a 1ª entrada e a última saída (sem descontar intervalos).
 ═══════════════════════════════════ */
 const JORNADA_INI=9*60, JORNADA_FIM=21*60;
-const SAL_BASE=1621, VALOR_HORA=7; // salário-base e R$ por hora positiva (+) / negativa (−)
+const SAL_BASE=1621, VALOR_HORA=7; // padrão: salário-base e R$ por hora positiva (+) / negativa (−)
+const DIAS_TRABALHO=[1,2,3,4,5,6];   // 0=dom … 6=sáb — dia sem registro nesses dias vai para o ADM abonar ou não
+const _toMin=(hhmm,def)=>{ const m=/^(\d{1,2}):(\d{2})$/.exec(String(hhmm||'')); return m?(+m[1])*60+(+m[2]):def; };
+const _hmm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+// Salário, R$/h e jornada por colaborador em config.jornadaCfg[nomeNormalizado]; sem config usa o padrão acima
+function _cfgJ(nome){
+  const c=(((Store.getConfig()||{}).jornadaCfg)||{})[_norm(nome)]||{};
+  const sal=parseFloat(c.sal), vh=parseFloat(c.vh);
+  return {sal:sal>0?sal:SAL_BASE, vh:vh>=0?vh:VALOR_HORA, ini:_toMin(c.ini,JORNADA_INI), fim:_toMin(c.fim,JORNADA_FIM)};
+}
+const _fFind=(m,vars,dia)=>{ for(const v of vars){ const a=m[String(v).trim().toLowerCase()+'|'+dia]; if(a) return a; } return null; };
+// Dias de trabalho esperados sem nenhum registro (do 1º registro da pessoa até ontem)
+function _diasSemRegistro(regs,mes){
+  const datas=regs.map(p=>p.dataCurta).filter(Boolean); if(!datas.length) return [];
+  const com=new Set(datas), primeiro=datas.slice().sort()[0], hoje=Utils.todayISO(), out=[];
+  const [a,m]=mes.split('-').map(Number), ult=new Date(a,m,0).getDate();
+  for(let d=1;d<=ult;d++){
+    const dia=mes+'-'+String(d).padStart(2,'0');
+    if(dia<primeiro||dia>=hoje) continue;
+    if(!DIAS_TRABALHO.includes(new Date(dia+'T12:00').getDay())) continue;
+    if(!com.has(dia)) out.push(dia);
+  }
+  return out;
+}
+const _fechamentos=()=>((Store.getConfig()||{}).jornadaFechamentos)||{};
+const _mesFechado=m=>!!_fechamentos()[m];
 let _histMes='';
 function _fmtSaldo(m){
   const a=Math.abs(Math.round(m));
@@ -871,12 +940,121 @@ function _vSet(i,s){
 }
 function validarDia(i,s){
   if(!AuthService.isAdmin()){ UIService.showToast('Apenas o ADM valida','','error'); return; }
+  if(_mesFechado(_histMes)){ UIService.showToast('Mês fechado','Reabra o mês para alterar','error'); return; }
+  const dur=_hvList[i]&&_hvList[i][5];
+  if(s==='ok'&&dur!==undefined&&dur<60&&!confirm('Dia suspeito: só '+Math.round(dur)+' min de ponto.\nValidar mesmo assim?')) return;
   _vSet(i,s); renderHistoricoMensal();
 }
 function validarLote(k){
   if(!AuthService.isAdmin()){ UIService.showToast('Apenas o ADM valida','','error'); return; }
-  _hvLote[k].forEach(i=>_vSet(i,'ok')); renderHistoricoMensal();
+  if(_mesFechado(_histMes)){ UIService.showToast('Mês fechado','Reabra o mês para alterar','error'); return; }
+  const idxs=_hvLote[k]||[]; if(!idxs.length) return;
+  const efeito=idxs.reduce((t,i)=>{ const [nome,,p,n]=_hvList[i]; return t+(p-n)/60*_cfgJ(nome).vh; },0);
+  const sinal=efeito>0?'+':(efeito<0?'−':'');
+  if(!confirm('Validar '+idxs.length+' dia(s)?\nEfeito no pagamento: '+sinal+Utils.formatCurrency(Math.abs(efeito)))) return;
+  idxs.forEach(i=>_vSet(i,'ok')); renderHistoricoMensal();
 }
+// Dia sem registro: o ADM abona (sem desconto) ou não abona (conta como falta da jornada inteira)
+let _hfList=[], _hfLote=[], _hcList=[];
+function _fSet(i,s){
+  const [nome,dia]=_hfList[i];
+  Store.mutateConfig(c=>{
+    c.jornadaFaltas=c.jornadaFaltas||{};
+    const k=String(nome).trim().toLowerCase()+'|'+dia;
+    if(s==='del') delete c.jornadaFaltas[k];
+    else c.jornadaFaltas[k]={s,por:AuthService.getNome(),em:new Date().toISOString()};
+  });
+}
+function decidirFalta(i,s){
+  if(!AuthService.isAdmin()){ UIService.showToast('Apenas o ADM decide','','error'); return; }
+  if(_mesFechado(_histMes)){ UIService.showToast('Mês fechado','Reabra o mês para alterar','error'); return; }
+  _fSet(i,s); renderHistoricoMensal();
+}
+function abonarTodas(k){
+  if(!AuthService.isAdmin()||_mesFechado(_histMes)) return;
+  const l=_hfLote[k]||[]; if(!l.length||!confirm('Abonar '+l.length+' dia(s) sem registro?')) return;
+  l.forEach(i=>_fSet(i,'abonada')); renderHistoricoMensal();
+}
+// Fechamento do mês: grava o valor a pagar de cada colaborador (o ponto local guarda só os últimos 1000 registros)
+function fecharMes(){
+  if(!AuthService.isAdmin()) return;
+  const r=window._resumoMes;
+  if(!r||r.mes!==_histMes||_mesFechado(_histMes)) return;
+  if(r.nPend){ UIService.showToast('Há '+r.nPend+' pendência(s)','Valide os dias e decida os dias sem registro antes de fechar','error'); return; }
+  if(_histMes>=Utils.todayISO().slice(0,7)&&!confirm('Este mês ainda não terminou. Fechar mesmo assim?')) return;
+  const itens=Object.entries(r.itens).map(([nome,x])=>({nome,pos:Math.round(x.pos),neg:Math.round(x.neg),sal:x.J.sal,vh:x.J.vh,aPagar:+(x.J.sal+(x.pos-x.neg)/60*x.J.vh).toFixed(2)}));
+  const total=+itens.reduce((t,x)=>t+x.aPagar,0).toFixed(2);
+  if(!confirm('Fechar '+_histMes+'?\nTotal a pagar: '+Utils.formatCurrency(total)+'\nDepois não dá para validar nem alterar o mês (você pode reabrir).')) return;
+  Store.mutateConfig(c=>{ c.jornadaFechamentos=c.jornadaFechamentos||{}; c.jornadaFechamentos[_histMes]={por:AuthService.getNome(),em:new Date().toISOString(),itens,total}; });
+  renderHistoricoMensal();
+}
+function reabrirMes(){
+  if(!AuthService.isAdmin()||!_mesFechado(_histMes)) return;
+  if(!confirm('Reabrir '+_histMes+'? Os valores voltam a ser calculados a partir do ponto.')) return;
+  Store.mutateConfig(c=>{ if(c.jornadaFechamentos) delete c.jornadaFechamentos[_histMes]; });
+  renderHistoricoMensal();
+}
+// Salário, R$/h e jornada por colaborador
+function abrirCfgJ(ci){
+  if(!AuthService.isAdmin()) return;
+  const nome=_hcList[ci]; if(!nome) return; const J=_cfgJ(nome);
+  const ov=document.createElement('div'); ov.id='cfgjOv'; ov.dataset.nome=nome;
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:90;overflow:auto;padding:16px';
+  ov.innerHTML=`<div class="colab-card" style="max-width:420px;margin:0 auto;background:#0c101a">
+    <p class="text-[12px] font-black text-white mb-3">Salário e jornada — ${_escS(nome)}</p>
+    <label class="text-[9px] text-slate-400 font-bold">Salário base (R$)</label><input id="cj-sal" class="inp" inputmode="decimal" value="${String(J.sal).replace('.',',')}">
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Valor por hora (R$)</label><input id="cj-vh" class="inp" inputmode="decimal" value="${String(J.vh).replace('.',',')}">
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Entrada da jornada</label><input id="cj-ini" type="time" class="inp" value="${_hmm(J.ini)}">
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Saída da jornada</label><input id="cj-fim" type="time" class="inp" value="${_hmm(J.fim)}">
+    <div class="flex gap-2 mt-3"><button onclick="document.getElementById('cfgjOv').remove()" class="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300 text-[10px] font-black uppercase">Cancelar</button>
+    <button onclick="salvarCfgJ()" class="flex-1 py-2 rounded-xl bg-emerald-600/30 text-emerald-400 text-[10px] font-black uppercase">Salvar</button></div></div>`;
+  document.body.appendChild(ov);
+}
+function salvarCfgJ(){
+  if(!AuthService.isAdmin()) return;
+  const ov=document.getElementById('cfgjOv'); if(!ov) return;
+  const n=x=>parseFloat(String(document.getElementById(x).value).replace(',','.'));
+  const sal=n('cj-sal'), vh=n('cj-vh'), ini=document.getElementById('cj-ini').value, fim=document.getElementById('cj-fim').value;
+  if(!(sal>0)||!(vh>=0)||!ini||!fim||_toMin(fim,0)<=_toMin(ini,0)){ UIService.showToast('Confira os valores','Salário > 0, valor/h ≥ 0 e saída depois da entrada','error'); return; }
+  const k=_norm(ov.dataset.nome);
+  Store.mutateConfig(c=>{ c.jornadaCfg=c.jornadaCfg||{}; c.jornadaCfg[k]={sal,vh,ini,fim}; });
+  ov.remove(); renderHistoricoMensal();
+}
+// Unificar nomes (ex.: "gih" → "Gisele") em todos os registros + validações e faltas já decididas
+function abrirUnificar(){
+  if(!AuthService.isAdmin()) return;
+  const ant=[...new Set(Store.getPonto().filter(p=>['ENTRADA','SAÍDA','SOLICITACAO'].includes(p.tipo)).map(p=>p.nome).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const us=_usuariosAtivos().map(u=>u.nome).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const opt=l=>l.map(x=>`<option value="${_escS(x)}">${_escS(x)}</option>`).join('');
+  const ov=document.createElement('div'); ov.id='unifOv';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:90;overflow:auto;padding:16px';
+  ov.innerHTML=`<div class="colab-card" style="max-width:420px;margin:0 auto;background:#0c101a">
+    <p class="text-[12px] font-black text-white mb-1">Unificar nomes</p>
+    <p class="text-[9px] text-slate-500 font-bold mb-3">Troca o nome nos registros do ponto, nas validações e nos dias sem registro.</p>
+    <label class="text-[9px] text-slate-400 font-bold">Nome nos registros (errado)</label><select id="un-old" class="inp">${opt(ant)}</select>
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Nome correto (usuário ativo)</label><select id="un-new" class="inp">${opt(us)}</select>
+    <div class="flex gap-2 mt-3"><button onclick="document.getElementById('unifOv').remove()" class="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300 text-[10px] font-black uppercase">Cancelar</button>
+    <button onclick="confirmarUnificar()" class="flex-1 py-2 rounded-xl bg-emerald-600/30 text-emerald-400 text-[10px] font-black uppercase">Unificar</button></div></div>`;
+  document.body.appendChild(ov);
+}
+function confirmarUnificar(){
+  if(!AuthService.isAdmin()) return;
+  const o=document.getElementById('un-old').value, n=document.getElementById('un-new').value;
+  if(!o||!n||o===n){ UIService.showToast('Escolha dois nomes diferentes','','error'); return; }
+  const qtd=Store.getPonto().filter(p=>_norm(p.nome)===_norm(o)).length;
+  if(!confirm('Trocar "'+o+'" por "'+n+'" em '+qtd+' registro(s)?')) return;
+  const alt=[];
+  Store.mutatePonto(arr=>arr.forEach(p=>{
+    if(_norm(p.nome)===_norm(o)){ _marcarAnterior(p); p.nome=n; p.editadoEm=new Date().toISOString(); p.editadoPor=AuthService.getNome(); p.editadoMotivo='Unificação de nome: '+o+' → '+n; alt.push(p); }
+  }));
+  Store.mutateConfig(c=>{ ['jornadaValid','jornadaFaltas'].forEach(f=>{ const m=c[f]; if(!m) return;
+    Object.keys(m).forEach(k=>{ const [nm,dia]=k.split('|'); if(_norm(nm)===_norm(o)){ const nk=String(n).trim().toLowerCase()+'|'+dia; if(!m[nk]) m[nk]=m[k]; delete m[k]; } }); }); });
+  alt.forEach(p=>{ if(p._fbSynced&&window.CH?.SyncQueue) window.CH.SyncQueue.enqueue('atualizar','ponto',[p]); });
+  document.getElementById('unifOv')?.remove();
+  UIService.showToast('Nomes unificados',qtd+' registro(s) atualizado(s)','success');
+  renderHistoricoMensal();
+}
+
 /* ═══════════════════════════════════
    SOLICITAÇÃO DE CORREÇÃO DE PONTO
    Colaborador envia (registro tipo SOLICITACAO no array ponto); ADM aprova e o ponto é editado.
@@ -911,6 +1089,7 @@ function enviarSolic(){
   const ent=document.getElementById('sol-ent').value, sai=document.getElementById('sol-sai').value;
   const saiDia=document.getElementById('sol-saidia').value||x.dia, mot=document.getElementById('sol-mot').value.trim();
   if(!ent||!mot){ UIService.showToast('Preencha entrada e motivo','','error'); return; }
+  if(_solicitacoes().some(s=>!s.cancelado&&s.status==='pendente'&&_norm(s.nome)===_norm(x.nome)&&s.dia===x.dia)){ UIService.showToast('Já existe pedido pendente','Aguarde o ADM decidir o pedido deste dia','error'); return; }
   const rec={id:Utils.generateId(),tipo:'SOLICITACAO',nome:x.nome,dia:x.dia,entId:x.entId,saiId:x.saiId||'',entAnt:x.ent,saiAnt:x.sai||'',
     novaEnt:ent,novaSai:sai||'',saiDia,motivo:mot,status:'pendente',por:AuthService.getNome(),
     criadoEm:new Date().toISOString(),dataCurta:Utils.todayISO(),cancelado:false};
@@ -945,11 +1124,12 @@ function decidirSolic(i,status){
   const box=document.getElementById('solicBox'), sel=box&&box._lista&&box._lista[i];
   if(!sel) return;
   if(!AuthService.isAdmin()){ UIService.showToast('Apenas o ADM decide','','error'); return; }
+  if(_mesFechado(String(sel.dia).slice(0,7))){ UIService.showToast('Mês fechado','Reabra o mês para alterar','error'); return; }
   const alterados=[];
   Store.mutatePonto(arr=>{
     const s=arr.find(x=>x.id===sel.id); if(!s||s.status!=='pendente') return;
     const aplicar=(p,dia,hora)=>{
-      p._anterior={nome:p.nome,tipo:p.tipo,hora:p.hora,dataCurta:p.dataCurta};
+      _marcarAnterior(p);
       p.dataCurta=dia; p.hora=hora; p.horaFull=hora; p.data=dia;
       try{ p.criadoEm=new Date(dia+'T'+hora+':00').toISOString(); }catch(_){}
       p.editadoEm=new Date().toISOString(); p.editadoPor=AuthService.getNome();
@@ -1024,11 +1204,12 @@ function salvarReparo(){
   const nome=v('rep-nome'), dia=v('rep-dia'), ent=v('rep-ent'), sai=v('rep-sai'), saiDia=v('rep-saidia')||dia, mot=v('rep-mot');
   if(!nome||!dia||!mot){ UIService.showToast('Preencha colaborador, dia e motivo','','error'); return; }
   if(!ent&&!sai){ UIService.showToast('Informe entrada e/ou saída','','error'); return; }
+  if(_mesFechado(String(dia).slice(0,7))){ UIService.showToast('Mês fechado','Reabra o mês para alterar','error'); return; }
   if(sai&&saiDia<dia||(sai&&ent&&saiDia===dia&&sai<=ent)){ UIService.showToast('Saída anterior à entrada','Se virou a noite, ajuste o dia da saída','error'); return; }
   const alterados=[];
   Store.mutatePonto(arr=>{
     const aplicar=(p,d,h)=>{
-      p._anterior={nome:p.nome,tipo:p.tipo,hora:p.hora,dataCurta:p.dataCurta};
+      _marcarAnterior(p);
       p.dataCurta=d; p.hora=h; p.horaFull=h; p.data=d;
       p.criadoEm=new Date(d+'T'+h+':00').toISOString();
       p.editadoEm=new Date().toISOString(); p.editadoPor=AuthService.getNome(); p.editadoMotivo='Reparo ADM: '+mot;
@@ -1054,7 +1235,7 @@ function renderHistoricoMensal(){
   _hsList=[]; _hrList=[];
   const _pendSol=new Set(_solicitacoes().filter(s=>!s.cancelado&&s.status==='pendente'&&_norm(s.por)===meuNome).map(s=>s.dia));
   const valid=(Store.getConfig()||{}).jornadaValid||{};
-  _hvList=[]; _hvLote=[];
+  _hvList=[]; _hvLote=[]; _hfList=[]; _hfLote=[]; _hcList=[]; let nPendTot=0;
   const pontos=_pontosDoUsuario().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm);
   // Agrupa por nome normalizado (acento/caixa/espaço) — "joão" e "João " viram a mesma pessoa
   const grupos={};
@@ -1065,6 +1246,7 @@ function renderHistoricoMensal(){
     return {nome:vars[0],vars,regs:g.regs};
   }).sort((a,b)=>a.nome.localeCompare(b.nome)).map(({nome,vars,regs})=>{
     regs.sort((a,b)=>a.criadoEm.localeCompare(b.criadoEm));
+    const J=_cfgJ(nome);
     const dias={};
     for(let i=0;i<regs.length;i++){
       if(regs[i].tipo!=='ENTRADA') continue;
@@ -1076,7 +1258,7 @@ function renderHistoricoMensal(){
       if(ent<d.ent){ d.ent=ent; d.entId=regs[i].id; }
       if(prox){ if(!d.sai||prox>d.sai){ d.sai=prox; d.saiId=regs[i+1].id; } i++; }
     }
-    let vp=0, vn=0, pp=0, pn=0, nPend=0, dCount=0;
+    let vp=0, vn=0, pp=0, pn=0, nPend=0, dCount=0, nSusp=0;
     const lote=[];
     const linhas=Object.keys(dias).sort().map(dia=>{
       const d=dias[dia];
@@ -1091,17 +1273,19 @@ function renderHistoricoMensal(){
       dCount++;
       const base=new Date(dia+'T00:00:00');
       const e=(d.ent-base)/60000, sMin=(d.sai-base)/60000;
-      const p=Math.max(0,JORNADA_INI-e)+Math.max(0,sMin-JORNADA_FIM);
-      const n=Math.max(0,e-JORNADA_INI)+Math.max(0,JORNADA_FIM-sMin);
+      const p=Math.max(0,J.ini-e)+Math.max(0,sMin-J.fim);
+      const n=Math.max(0,e-J.ini)+Math.max(0,J.fim-sMin);
       const saldo=p-n;
       let st='zero', av=_vFind(valid,vars,dia);
       if(Math.round(p)!==0||Math.round(n)!==0){
         if(av && av.pos===Math.round(p) && av.neg===Math.round(n)) st=av.s;   // 'ok' | 'no'
         else st=av?'alt':'pend';                                              // alt = ponto mudou após validar
       }
-      const idx=_hvList.push([nome,dia,p,n,vars])-1;
+      const dur=sMin-e, susp=dur<60;
+      const idx=_hvList.push([nome,dia,p,n,vars,dur])-1;
+      const aviso=(susp&&(st==='pend'||st==='alt'))?'<span class="text-amber-400 font-black" title="Duração menor que 1h — confira antes de validar">⚠</span>':'';
       if(st==='ok'){ vp+=p; vn+=n; }
-      else if(st==='pend'||st==='alt'){ pp+=p; pn+=n; nPend++; lote.push(idx); }
+      else if(st==='pend'||st==='alt'){ pp+=p; pn+=n; nPend++; if(susp) nSusp++; else lote.push(idx); }
       let acao='';
       if(st==='ok') acao=`<span class="text-emerald-400 font-black" title="Validado por ${(av.por||'').replace(/"/g,'')}">✔</span>${adm?` <button onclick="validarDia(${idx},'del')" class="text-slate-500 text-[10px]" title="Desfazer">↺</button>`:''}`;
       else if(st==='no') acao=`<span class="text-red-400 font-black" title="Rejeitado">✖</span>${adm?` <button onclick="validarDia(${idx},'del')" class="text-slate-500 text-[10px]" title="Desfazer">↺</button>`:''}`;
@@ -1110,34 +1294,53 @@ function renderHistoricoMensal(){
       const cor=st==='ok'?_corSaldo(saldo):'text-slate-500';
       let reais='';
       if(st!=='zero'){
-        const v=saldo/60*VALOR_HORA;
+        const v=saldo/60*J.vh;
         reais=`<span class="block text-[8px] font-bold ${st==='ok'?_corSaldo(saldo):'text-slate-600'}">${st==='ok'?'':'≈ '}${v>0?'+':(v<0?'−':'')}${Utils.formatCurrency(Math.abs(v))}</span>`;
       }
-      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}</span><span class="font-black text-right ${cor}">${_fmtSaldo(saldo)}${reais}</span><span class="w-24 text-right">${acao}${btn}</span></div>`;
+      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}</span><span class="font-black text-right ${cor}">${_fmtSaldo(saldo)}${reais}</span><span class="w-24 text-right">${aviso}${acao}${btn}</span></div>`;
     });
-    if(!dCount && !linhas.length) return '';
-    resumo[nome]={pos:vp,neg:vn,ppos:pp,pneg:pn};
+    // Dias de trabalho sem nenhum registro: o ADM abona ou não
+    const ativoCad=!_usuariosAtivos().length||_usuariosAtivos().some(u=>_norm(u.nome)===_norm(nome));
+    const fCfg=(Store.getConfig()||{}).jornadaFaltas||{}, jlen=J.fim-J.ini;
+    const faltaIt=[], faltaLote=[];
+    if(ativoCad) _diasSemRegistro(regs,_histMes).forEach(dia=>{
+      const dd=new Date(dia+'T12:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'});
+      const a=_fFind(fCfg,vars,dia), fi=_hfList.push([nome,dia])-1;
+      let txt='—', cls='text-slate-500', acao='';
+      if(!a){ pp+=0; pn+=jlen; nPend++; acao=adm?`<button onclick="decidirFalta(${fi},'abonada')" class="text-emerald-400 font-black px-1" title="Abonar (sem desconto)">Abonar</button><button onclick="decidirFalta(${fi},'falta')" class="text-red-400 font-black px-1" title="Não abonar (desconta a jornada)">Não</button>`:'<span class="text-amber-400 text-[9px] font-black">AGUARDA ADM</span>'; if(adm) faltaLote.push(fi); }
+      else if(a.s==='abonada'){ txt='abonado'; cls='text-emerald-400'; acao=`<span class="text-emerald-400 font-black" title="Abonado por ${_escS(a.por||'')}">✔</span>${adm?` <button onclick="decidirFalta(${fi},'del')" class="text-slate-500 text-[10px]" title="Desfazer">↺</button>`:''}`; }
+      else { vn+=jlen; const v=-jlen/60*J.vh; txt=_fmtSaldo(-jlen)+`<span class="block text-[8px] font-bold">−${Utils.formatCurrency(Math.abs(v))}</span>`; cls='text-red-400'; acao=`<span class="text-red-400 font-black" title="Falta (não abonada por ${_escS(a.por||'')})">✖</span>${adm?` <button onclick="decidirFalta(${fi},'del')" class="text-slate-500 text-[10px]" title="Desfazer">↺</button>`:''}`; }
+      faltaIt.push([dia,`<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-500">sem registro</span><span class="font-black text-right ${cls}">${txt}</span><span class="w-24 text-right">${acao}</span></div>`]);
+    });
+    const _ks=Object.keys(dias).sort();
+    const merged=_ks.map((d,i)=>[d,linhas[i]]).concat(faltaIt).sort((a,b)=>a[0].localeCompare(b[0])).map(x=>x[1]);
+    const kf=_hfLote.push(faltaLote)-1;
+    if(!dCount && !merged.length) return '';
+    nPendTot+=nPend;
+    resumo[nome]={pos:vp,neg:vn,ppos:pp,pneg:pn,J};
     const k=_hvLote.push(lote)-1;
     const tot=vp-vn;
-    const rv=(vp-vn)/60*VALOR_HORA, rp=(pp-pn)/60*VALOR_HORA;
+    const rv=(vp-vn)/60*J.vh, rp=(pp-pn)/60*J.vh;
     const _rs=x=>(x>0?'+':(x<0?'−':''))+Utils.formatCurrency(Math.abs(x));
-    const aPagar=SAL_BASE+rv;
+    const aPagar=J.sal+rv;
     const linhaRs=adm?`<div class="bg-slate-900/60 rounded-xl p-3 mb-2 text-[10px] font-bold space-y-1">
-        <div class="flex justify-between"><span class="text-slate-400">Salário base</span><span class="text-white">${Utils.formatCurrency(SAL_BASE)}</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Salário base</span><span class="text-white">${Utils.formatCurrency(J.sal)}</span></div>
         <div class="flex justify-between"><span class="text-slate-400">Ganho/abatimento autorizado</span><span class="${_corSaldo(rv)}">${_rs(rv)}</span></div>
         <div class="flex justify-between pt-1 border-t border-white/10 text-[12px]"><span class="text-white font-black">Valor a pagar</span><span class="text-white font-black">${Utils.formatCurrency(aPagar)}</span></div>
         ${(pp||pn)?`<div class="flex justify-between text-amber-400"><span>A autorizar (${nPend} dia(s))</span><span>≈ ${_rs(rp)}</span></div>`:''}
       </div>`:'';
     return `<div class="colab-card">
-      <div class="flex items-center justify-between mb-2"><p class="text-[12px] font-black text-white">${nome}</p><span class="text-sm font-black ${_corSaldo(tot)}">${_fmtSaldo(tot)}</span></div>
+      <div class="flex items-center justify-between mb-2"><p class="text-[12px] font-black text-white">${nome}${adm?` <button onclick="abrirCfgJ(${_hcList.push(nome)-1})" class="text-slate-400 px-1" title="Salário e jornada">⚙</button>`:''}</p><span class="text-sm font-black ${_corSaldo(tot)}">${_fmtSaldo(tot)}</span></div>
+      ${adm?`<p class="text-[9px] text-slate-500 font-bold mb-2">Jornada ${_hmm(J.ini)}–${_hmm(J.fim)} · ${Utils.formatCurrency(J.vh)}/h</p>`:''}
       <div class="grid grid-cols-3 gap-2 mb-2">
         <div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] text-emerald-400 font-black uppercase mb-0.5">Positivas ✔</p><p class="text-xs font-black text-emerald-400">${_hm(vp)}</p></div>
         <div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] text-red-400 font-black uppercase mb-0.5">Negativas ✔</p><p class="text-xs font-black text-red-400">${_hm(vn)}</p></div>
         <div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] text-amber-400 font-black uppercase mb-0.5">A validar</p><p class="text-xs font-black text-amber-400">${nPend} dia(s)</p></div>
       </div>
       ${linhaRs}
-      ${adm&&lote.length?`<button onclick="validarLote(${k})" class="w-full mb-2 py-2 rounded-xl bg-emerald-600/20 text-emerald-400 text-[10px] font-black uppercase">Validar ${lote.length} dia(s) pendente(s)</button>`:''}
-      <div class="divide-y divide-white/5">${linhas.join('')}</div>
+      ${adm&&lote.length?`<button onclick="validarLote(${k})" class="w-full mb-2 py-2 rounded-xl bg-emerald-600/20 text-emerald-400 text-[10px] font-black uppercase">Validar ${lote.length} dia(s) pendente(s)${nSusp?' · '+nSusp+' ⚠ à parte':''}</button>`:(adm&&nSusp?`<p class="text-[9px] text-amber-400 font-bold mb-2">${nSusp} dia(s) suspeito(s) ⚠ (menos de 1h) — valide um a um</p>`:'')}
+      ${adm&&faltaLote.length?`<button onclick="abonarTodas(${kf})" class="w-full mb-2 py-2 rounded-xl bg-blue-600/20 text-blue-300 text-[10px] font-black uppercase">Abonar ${faltaLote.length} dia(s) sem registro</button>`:''}
+      <div class="divide-y divide-white/5">${merged.join('')}</div>
     </div>`;
   }).filter(Boolean);
   // Resumo salarial (perfil colaborador, próprio nome) — só horas validadas pelo ADM
@@ -1145,8 +1348,8 @@ function renderHistoricoMensal(){
   if(adm){
     const nomesR=Object.keys(resumo);
     if(nomesR.length){
-      const totPagar=nomesR.reduce((t,n)=>t+SAL_BASE+(resumo[n].pos-resumo[n].neg)/60*VALOR_HORA,0);
-      const totPend=nomesR.reduce((t,n)=>t+(resumo[n].ppos-resumo[n].pneg)/60*VALOR_HORA,0);
+      const totPagar=nomesR.reduce((t,n)=>t+resumo[n].J.sal+(resumo[n].pos-resumo[n].neg)/60*resumo[n].J.vh,0);
+      const totPend=nomesR.reduce((t,n)=>t+(resumo[n].ppos-resumo[n].pneg)/60*resumo[n].J.vh,0);
       topo=`<div class="colab-card mb-2">
         <p class="text-[8px] text-slate-500 font-black uppercase mb-2">Folha do mês (${nomesR.length} colaborador(es))</p>
         <div class="flex justify-between text-[13px] py-1"><span class="text-white font-black">Total a pagar</span><span class="text-white font-black">${Utils.formatCurrency(totPagar)}</span></div>
@@ -1158,20 +1361,32 @@ function renderHistoricoMensal(){
     const meu=meuNome;
     const k=Object.keys(resumo).find(n=>_norm(n)===meu);
     if(k){
-      const r=resumo[k], ac=r.pos/60*VALOR_HORA, de=r.neg/60*VALOR_HORA, tot=SAL_BASE+ac-de;
+      const r=resumo[k], ac=r.pos/60*r.J.vh, de=r.neg/60*r.J.vh, tot=r.J.sal+ac-de;
       topo=`<div class="colab-card mb-2">
         <p class="text-[8px] text-slate-500 font-black uppercase mb-2">Resumo do mês (horas validadas pelo ADM)</p>
-        <div class="flex justify-between text-[11px] py-1"><span class="text-slate-400 font-bold">Salário base</span><span class="text-white font-black">${Utils.formatCurrency(SAL_BASE)}</span></div>
-        <div class="flex justify-between text-[11px] py-1"><span class="text-emerald-400 font-bold">Acréscimo (${_hm(r.pos)} × ${Utils.formatCurrency(VALOR_HORA)}/h)</span><span class="text-emerald-400 font-black">+ ${Utils.formatCurrency(ac)}</span></div>
-        <div class="flex justify-between text-[11px] py-1"><span class="text-red-400 font-bold">Desconto (${_hm(r.neg)} × ${Utils.formatCurrency(VALOR_HORA)}/h)</span><span class="text-red-400 font-black">− ${Utils.formatCurrency(de)}</span></div>
+        <div class="flex justify-between text-[11px] py-1"><span class="text-slate-400 font-bold">Salário base</span><span class="text-white font-black">${Utils.formatCurrency(r.J.sal)}</span></div>
+        <div class="flex justify-between text-[11px] py-1"><span class="text-emerald-400 font-bold">Acréscimo (${_hm(r.pos)} × ${Utils.formatCurrency(r.J.vh)}/h)</span><span class="text-emerald-400 font-black">+ ${Utils.formatCurrency(ac)}</span></div>
+        <div class="flex justify-between text-[11px] py-1"><span class="text-red-400 font-bold">Desconto (${_hm(r.neg)} × ${Utils.formatCurrency(r.J.vh)}/h)</span><span class="text-red-400 font-black">− ${Utils.formatCurrency(de)}</span></div>
         <div class="flex justify-between text-[13px] py-2 mt-1 border-t border-white/10"><span class="text-white font-black">Total estimado</span><span class="text-white font-black">${Utils.formatCurrency(tot)}</span></div>
         ${(r.ppos||r.pneg)?`<p class="text-[9px] text-amber-400 font-bold">Aguardando validação do ADM: +${_hm(r.ppos)} / −${_hm(r.pneg)} (ainda não incluídas)</p>`:''}
       </div>`;
     }
   }
-  el.innerHTML=topo+`<div id="solicBox"></div><div class="flex items-center gap-2 mb-2">
+  window._resumoMes={mes:_histMes,nPend:nPendTot,itens:resumo};
+  const fech=_fechamentos()[_histMes];
+  let bannerFech='';
+  if(fech){
+    const itF=adm?fech.itens:fech.itens.filter(x=>_norm(x.nome)===meuNome);
+    bannerFech=`<div class="colab-card mb-2"><p class="text-[8px] text-emerald-400 font-black uppercase mb-1">🔒 Mês fechado em ${new Date(fech.em).toLocaleDateString('pt-BR')} por ${_escS(fech.por||'')}</p>`
+      +itF.map(x=>`<div class="flex justify-between text-[11px] py-1"><span class="text-slate-300 font-bold">${_escS(x.nome)}</span><span class="text-white font-black">${Utils.formatCurrency(x.aPagar)}</span></div>`).join('')
+      +(adm?`<div class="flex justify-between text-[12px] pt-1 border-t border-white/10"><span class="text-white font-black">Total pago</span><span class="text-white font-black">${Utils.formatCurrency(fech.total)}</span></div>`:'')+`</div>`;
+  }
+  const nReg=Store.getPonto().length;
+  const barraAdm=adm?`<div class="flex gap-2 mb-2 flex-wrap"><button onclick="abrirUnificar()" class="px-2 py-1.5 rounded-lg bg-slate-700/40 text-slate-300 text-[9px] font-black uppercase">Unificar nomes</button>${fech?`<button onclick="reabrirMes()" class="px-2 py-1.5 rounded-lg bg-amber-600/25 text-amber-300 text-[9px] font-black uppercase">Reabrir mês</button>`:`<button onclick="fecharMes()" class="px-2 py-1.5 rounded-lg bg-emerald-600/25 text-emerald-300 text-[9px] font-black uppercase">Fechar mês</button>`}</div>`
+    +(nReg>=800?`<p class="text-[9px] text-amber-400 font-bold mb-2">⚠ O ponto está com ${nReg} de 1000 registros guardados no aparelho. Feche os meses antigos para não perder o histórico.</p>`:''):'';
+  el.innerHTML=bannerFech+topo+`<div id="solicBox"></div><div class="flex items-center gap-2 mb-2">
       <input type="month" value="${_histMes}" onchange="setHistMes(this.value)" class="inp" style="max-width:11rem" aria-label="Mês">
-      <p class="text-[9px] text-slate-500 font-bold flex-1">Jornada 09:00–21:00 · crédito/débito só vale após validação do ADM</p>${adm?`<button onclick="abrirReparo(-1)" class="px-2 py-1.5 rounded-lg bg-blue-600/25 text-blue-300 text-[9px] font-black uppercase whitespace-nowrap">+ Incluir</button>`:''}</div>`
+      <p class="text-[9px] text-slate-500 font-bold flex-1">Jornada 09:00–21:00 · crédito/débito só vale após validação do ADM</p>${adm?`<button onclick="abrirReparo(-1)" class="px-2 py-1.5 rounded-lg bg-blue-600/25 text-blue-300 text-[9px] font-black uppercase whitespace-nowrap">+ Incluir</button>`:''}</div>`+barraAdm
     +(cards.join('')||`<div class="flex flex-col items-center justify-center py-16 opacity-30"><i class="fas fa-clock text-5xl text-slate-600 mb-4"></i><p class="text-[10px] font-black">Sem registos neste mês${adm?'':' para '+_escS(AuthService.getNome())}</p></div>`);
   renderSolicBox();
 }
@@ -1689,7 +1904,7 @@ function abrirEditarPonto(id) {
   const p=Store.getPonto().find(x=>x.id===id);
   if(!p) return;
   document.getElementById('editPontoId').value=id;
-  document.getElementById('editPontoNome').value=p.nome||'';
+  _preencherSelectNome('editPontoNome',p.nome||'');
   document.getElementById('editPontoTipo').value=p.tipo||'ENTRADA';
   // Hora em formato HH:MM
   const hora=p.hora||'00:00';
@@ -1702,18 +1917,20 @@ function abrirEditarPonto(id) {
 
 function confirmarEdicaoPonto() {
   const id    =document.getElementById('editPontoId').value;
-  const nome  =document.getElementById('editPontoNome').value.trim();
+  let nome  =document.getElementById('editPontoNome').value.trim();
   const tipo  =document.getElementById('editPontoTipo').value;
   const hora  =document.getElementById('editPontoHora').value;  // HH:MM
   const data  =document.getElementById('editPontoData').value;  // YYYY-MM-DD
   const motivo=document.getElementById('editPontoMotivo').value.trim();
   if(!nome||!hora||!data){UIService.showToast('Preencha todos os campos','','error');return;}
+  { const _c=_nomeCadastrado(nome), _o=Store.getPonto().find(x=>x.id===id);
+    if(_c.ok) nome=_c.nome; else if(!(_o&&_norm(_o.nome)===_norm(nome))){ UIService.showToast('Usuário não cadastrado','Escolha um usuário ativo','error'); return; } }
 
   let _registroAtualizado=null;
   Store.mutatePonto(ponto=>{
     const p=ponto.find(x=>x.id===id);
     if(!p) return;
-    const anterior={nome:p.nome,tipo:p.tipo,hora:p.hora,dataCurta:p.dataCurta};
+    _marcarAnterior(p);
     p.nome=nome; p.tipo=tipo; p.dataCurta=data; p.hora=hora;
     p.horaFull=hora; p.data=data;
     // Reconstrói criadoEm
@@ -1721,7 +1938,6 @@ function confirmarEdicaoPonto() {
     p.editadoEm=new Date().toISOString();
     p.editadoPor=AuthService.getNome();
     p.editadoMotivo=motivo||'Correção admin';
-    p._anterior=anterior;
     _registroAtualizado=p;
   });
   // FIX (set/2026): ponto agora é coleção própria — o filtro !_fbSynced do
