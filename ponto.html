@@ -966,6 +966,10 @@ const _vKey=(nome,dia)=>String(nome).trim().toLowerCase()+'|'+dia;
 // Validação pode ter sido gravada sob qualquer variação do nome (acento/caixa) — procura em todas
 const _vFind=(valid,vars,dia)=>{ for(const v of vars){ const a=valid[_vKey(v,dia)]; if(a) return a; } return null; };
 let _hvList=[], _hvLote=[];
+// Interface enxuta: cartões recolhidos e filtro "só pendências" (guardados enquanto a tela estiver aberta)
+let _hEstado={}, _hkList=[], _hVer=new Set();
+function _hTog(i,open,padrao){ const k=_hkList[i]; if(open===padrao) delete _hEstado[k]; else _hEstado[k]=open; }
+function _hVerT(i){ const k=_hkList[i]; if(_hVer.has(k)) _hVer.delete(k); else _hVer.add(k); renderHistoricoMensal(); }
 // Validação do ADM: grava em config.jornadaValid (só admin escreve — adminToken)
 function _vSet(i,s){
   const [nome,dia,p,n,vars]=_hvList[i];
@@ -1290,13 +1294,14 @@ function renderHistoricoMensal(){
   _hsList=[]; _hrList=[];
   const _pendSol=new Set(_solicitacoes().filter(s=>!s.cancelado&&s.status==='pendente'&&_norm(s.por)===meuNome).map(s=>s.dia));
   const valid=(Store.getConfig()||{}).jornadaValid||{};
-  _hvList=[]; _hvLote=[]; _hfList=[]; _hfLote=[]; _hcList=[]; let nPendTot=0;
+  _hvList=[]; _hvLote=[]; _hfList=[]; _hfLote=[]; _hcList=[]; _hkList=[]; let nPendTot=0;
   const _oc=adm?_ocultosSet():new Set();
   const pontos=_pontosDoUsuario().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm&&!_oc.has(_norm(p.nome)));
   // Agrupa por nome normalizado (acento/caixa/espaço) — "joão" e "João " viram a mesma pessoa
   const grupos={};
   pontos.forEach(p=>{ const k=_norm(p.nome); (grupos[k]=grupos[k]||{cont:{},regs:[]}); grupos[k].regs.push(p); grupos[k].cont[p.nome]=(grupos[k].cont[p.nome]||0)+1; });
   const resumo={};
+  const _meta=[];
   const cards=Object.values(grupos).map(g=>{
     const vars=Object.keys(g.cont).sort((a,b)=>g.cont[b]-g.cont[a]||a.localeCompare(b));
     return {nome:vars[0],vars,regs:g.regs};
@@ -1370,7 +1375,8 @@ function renderHistoricoMensal(){
       faltaIt.push([dia,`<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-500">sem registro</span><span class="font-black text-right ${cls}">${txt}</span><span class="w-24 text-right">${acao}</span></div>`]);
     });
     const _ks=Object.keys(dias).sort();
-    const merged=_ks.map((d,i)=>[d,linhas[i]]).concat(faltaIt).sort((a,b)=>a[0].localeCompare(b[0])).map(x=>x[1]);
+    const mergedP=_ks.map((d,i)=>[d,linhas[i]]).concat(faltaIt).sort((a,b)=>a[0].localeCompare(b[0]));
+    const merged=mergedP.map(x=>x[1]);
     const kf=_hfLote.push(faltaLote)-1;
     if(!dCount && !merged.length) return '';
     nPendTot+=nPend;
@@ -1386,27 +1392,38 @@ function renderHistoricoMensal(){
         <div class="flex justify-between pt-1 border-t border-white/10 text-[12px]"><span class="text-white font-black">Valor a pagar</span><span class="text-white font-black">${Utils.formatCurrency(aPagar)}</span></div>
         ${(pp||pn)?`<div class="flex justify-between text-amber-400"><span>A autorizar (${nPend} dia(s))</span><span>≈ ${_rs(rp)}</span></div>`:''}
       </div>`:'';
-    const _cl={emerald:'text-emerald-400',red:'text-red-400',amber:'text-amber-400',blue:'text-blue-400'};
-    const _box=(c,t,v)=>`<div class="bg-slate-900/60 rounded-xl p-2 text-center"><p class="text-[7px] ${_cl[c]} font-black uppercase mb-0.5">${t}</p><p class="text-xs font-black ${_cl[c]}">${v}</p></div>`;
-    const gridHtml=`<div class="grid grid-cols-3 gap-2 mb-2">${J.modo==='hora'
-      ?_box('emerald','Horas ✔',_hm(vp))+_box('amber','A validar',nPend+' dia(s)')+_box('blue','Dias',dCount)
-      :_box('emerald','Positivas ✔',_hm(vp))+_box('red','Negativas ✔',_hm(vn))+_box('amber','A validar',nPend+' dia(s)')}</div>`;
-    const linhaRs=(adm&&J.modo==='hora')?`<div class="bg-slate-900/60 rounded-xl p-3 mb-2 text-[10px] font-bold space-y-1">
-        <div class="flex justify-between"><span class="text-slate-400">Valor da hora</span><span class="text-white">${Utils.formatCurrency(J.vh)}</span></div>
-        <div class="flex justify-between"><span class="text-slate-400">Horas validadas</span><span class="text-white">${_hm(vp)}</span></div>
-        <div class="flex justify-between pt-1 border-t border-white/10 text-[12px]"><span class="text-white font-black">Valor a pagar</span><span class="text-white font-black">${Utils.formatCurrency(aPagar)}</span></div>
-        ${pp?`<div class="flex justify-between text-amber-400"><span>A autorizar (${nPend} dia(s))</span><span>≈ ${Utils.formatCurrency(pp/60*J.vh)}</span></div>`:''}
-      </div>`:linhaRsM;
-    return `<div class="colab-card">
-      <div class="flex items-center justify-between mb-2"><p class="text-[12px] font-black text-white">${nome}${adm?` <button onclick="abrirCfgJ(${_hcList.push(nome)-1})" class="text-slate-400 px-1" title="Salário e jornada">⚙</button>`:''}</p><span class="text-sm font-black ${_corSaldo(tot)}">${J.modo==='hora'?_hm(vp):_fmtSaldo(tot)}</span></div>
-      ${adm?`<p class="text-[9px] text-slate-500 font-bold mb-2">${J.modo==='hora'?'Por hora trabalhada':'Jornada '+_hmm(J.ini)+'–'+_hmm(J.fim)} · ${Utils.formatCurrency(J.vh)}/h</p>`:''}
-      ${gridHtml}
-      ${linhaRs}
-      ${adm&&lote.length?`<button onclick="validarLote(${k})" class="w-full mb-2 py-2 rounded-xl bg-emerald-600/20 text-emerald-400 text-[10px] font-black uppercase">Validar ${lote.length} dia(s) pendente(s)${nSusp?' · '+nSusp+' ⚠ à parte':''}</button>`:(adm&&nSusp?`<p class="text-[9px] text-amber-400 font-bold mb-2">${nSusp} dia(s) suspeito(s) ⚠ (menos de 1h) — valide um a um</p>`:'')}
-      ${adm&&faltaLote.length?`<button onclick="abonarTodas(${kf})" class="w-full mb-2 py-2 rounded-xl bg-blue-600/20 text-blue-300 text-[10px] font-black uppercase">Abonar ${faltaLote.length} dia(s) sem registro</button>`:''}
-      <div class="divide-y divide-white/5">${merged.join('')}</div>
-    </div>`;
+    const key=_norm(nome), hk=_hkList.push(key)-1;
+    const padrao=adm?nPend>0:true;
+    const aberto=_hEstado[key]!==undefined?_hEstado[key]:padrao;
+    const _att=h=>/validarDia\(\d+,'ok'\)|decidirFalta\(\d+,'abonada'\)|AGUARDA ADM|REVALIDAR|sem saída/.test(h);
+    const todos=!adm||_hVer.has(key);
+    const rowsAll=mergedP.map(x=>x[1]), rowsAtt=mergedP.filter(x=>_att(x[1])).map(x=>x[1]);
+    const rows=todos?rowsAll:rowsAtt;
+    const fmt=Utils.formatCurrency, sg=v=>v>0?'+':(v<0?'−':'');
+    const resumoL=J.modo==='hora'
+      ?`${fmt(J.vh)}/h × ${_hm(vp)} validadas`
+      :`Base ${fmt(J.sal)} · <span class="text-emerald-400">+${_hm(vp)} (${fmt(vp/60*J.vh)})</span> · <span class="text-red-400">−${_hm(vn)} (${fmt(vn/60*J.vh)})</span>`;
+    const pendL=(pp||pn)?`<p class="text-[10px] text-amber-400 font-bold mb-2">⏳ ${nPend} a autorizar ≈ ${sg(rp)}${fmt(Math.abs(rp))} (não incluído)</p>`:'';
+    const btnLote=adm&&lote.length?`<button onclick="validarLote(${k})" class="w-full mb-2 py-2 rounded-xl bg-emerald-600/20 text-emerald-400 text-[10px] font-black uppercase">Validar ${lote.length} dia(s)${nSusp?' · '+nSusp+' ⚠ à parte':''}</button>`:(adm&&nSusp?`<p class="text-[9px] text-amber-400 font-bold mb-2">${nSusp} dia(s) suspeito(s) ⚠ (menos de 1h) — valide um a um</p>`:'');
+    const btnAbono=adm&&faltaLote.length?`<button onclick="abonarTodas(${kf})" class="w-full mb-2 py-2 rounded-xl bg-blue-600/20 text-blue-300 text-[10px] font-black uppercase">Abonar ${faltaLote.length} dia(s) sem registro</button>`:'';
+    const btnVer=adm&&rowsAll.length?`<button onclick="_hVerT(${hk})" class="w-full mt-1 py-1.5 text-[9px] text-slate-400 font-black uppercase">${todos?'Mostrar só pendências':'Ver todos os dias ('+rowsAll.length+')'}</button>`:'';
+    _meta.push(nPend);
+    return `<details class="colab-card" ${aberto?'open':''} ontoggle="_hTog(${hk},this.open,${padrao})">
+      <summary class="flex items-center gap-2 cursor-pointer">
+        <span class="text-[12px] font-black text-white flex-1 truncate">${nome}${J.modo==='hora'?' <span class="text-[8px] text-blue-300 font-black uppercase">por hora</span>':''}${adm?` <button onclick="event.preventDefault();event.stopPropagation();abrirCfgJ(${_hcList.push(nome)-1})" class="text-slate-400 px-1" title="Pagamento e jornada">⚙</button>`:''}</span>
+        ${nPend?`<span class="text-amber-400 font-black text-[10px]">⏳ ${nPend}</span>`:'<span class="text-emerald-400 font-black text-[10px]">✔</span>'}
+        <span class="text-sm font-black text-white">${fmt(aPagar)}</span>
+        <span class="text-slate-500 text-[10px]">▾</span>
+      </summary>
+      <div class="mt-2">
+        <p class="text-[10px] text-slate-300 font-bold mb-2">${resumoL}</p>
+        ${pendL}${btnLote}${btnAbono}
+        <div class="divide-y divide-white/5">${rows.join('')||'<p class="text-[10px] text-slate-500 font-bold py-2">Nenhuma pendência neste mês ✔</p>'}</div>
+        ${btnVer}
+      </div>
+    </details>`;
   }).filter(Boolean);
+  const cardsOrd=adm?cards.map((h,i)=>[h,_meta[i]||0]).sort((a,b)=>(b[1]>0)-(a[1]>0)).map(x=>x[0]):cards;
   // Resumo salarial (perfil colaborador, próprio nome) — só horas validadas pelo ADM
   let topo='';
   if(adm){
@@ -1415,8 +1432,7 @@ function renderHistoricoMensal(){
       const totPagar=nomesR.reduce((t,n)=>t+_aPagarR(resumo[n]),0);
       const totPend=nomesR.reduce((t,n)=>t+(resumo[n].ppos-resumo[n].pneg)/60*resumo[n].J.vh,0);
       topo=`<div class="colab-card mb-2">
-        <p class="text-[8px] text-slate-500 font-black uppercase mb-2">Folha do mês (${nomesR.length} colaborador(es))</p>
-        <div class="flex justify-between text-[13px] py-1"><span class="text-white font-black">Total a pagar</span><span class="text-white font-black">${Utils.formatCurrency(totPagar)}</span></div>
+        <div class="flex items-baseline justify-between"><span class="text-[9px] text-slate-500 font-black uppercase">Folha do mês · ${nomesR.length}</span><span class="text-[16px] text-white font-black">${Utils.formatCurrency(totPagar)}</span></div>
         ${totPend?`<p class="text-[9px] text-amber-400 font-bold">Ainda a autorizar: ≈ ${totPend>0?'+':'−'}${Utils.formatCurrency(Math.abs(totPend))} (não incluído)</p>`:''}
       </div>`;
     }
@@ -1451,14 +1467,23 @@ function renderHistoricoMensal(){
       +itF.map(x=>`<div class="flex justify-between text-[11px] py-1"><span class="text-slate-300 font-bold">${_escS(x.nome)}</span><span class="text-white font-black">${Utils.formatCurrency(x.aPagar)}</span></div>`).join('')
       +(adm?`<div class="flex justify-between text-[12px] pt-1 border-t border-white/10"><span class="text-white font-black">Total pago</span><span class="text-white font-black">${Utils.formatCurrency(fech.total)}</span></div>`:'')+`</div>`;
   }
-  const nReg=Store.getPonto().length;
-  const barraAdm=adm?`<div class="flex gap-2 mb-2 flex-wrap"><button onclick="abrirUnificar()" class="px-2 py-1.5 rounded-lg bg-slate-700/40 text-slate-300 text-[9px] font-black uppercase">Unificar nomes</button>${fech?`<button onclick="reabrirMes()" class="px-2 py-1.5 rounded-lg bg-amber-600/25 text-amber-300 text-[9px] font-black uppercase">Reabrir mês</button>`:`<button onclick="fecharMes()" class="px-2 py-1.5 rounded-lg bg-emerald-600/25 text-emerald-300 text-[9px] font-black uppercase">Fechar mês</button>`}</div>`
-    +(nReg>=800?`<p class="text-[9px] text-amber-400 font-bold mb-2">⚠ O ponto está com ${nReg} de 1000 registros guardados no aparelho. Feche os meses antigos para não perder o histórico.</p>`:''):'';
-  el.innerHTML=bannerFech+topo+`<div id="solicBox"></div><div class="flex items-center gap-2 mb-2">
-      <input type="month" value="${_histMes}" onchange="setHistMes(this.value)" class="inp" style="max-width:11rem" aria-label="Mês">
-      <p class="text-[9px] text-slate-500 font-bold flex-1">Jornada 09:00–21:00 · crédito/débito só vale após validação do ADM</p>${adm?`<button onclick="abrirReparo(-1)" class="px-2 py-1.5 rounded-lg bg-blue-600/25 text-blue-300 text-[9px] font-black uppercase whitespace-nowrap">+ Incluir</button>`:''}</div>`+barraAdm
-    +(cards.join('')||`<div class="flex flex-col items-center justify-center py-16 opacity-30"><i class="fas fa-clock text-5xl text-slate-600 mb-4"></i><p class="text-[10px] font-black">Sem registos neste mês${adm?'':' para '+_escS(AuthService.getNome())}</p></div>`);
+  const nReg=Store.getPonto().length, nOc=_ocultosSet().size;
+  const itMenu='class="w-full text-left px-2 py-2 rounded-lg text-[10px] font-black uppercase';
+  const menuAdm=adm?`<details class="relative"><summary class="px-3 py-1.5 rounded-lg bg-slate-700/40 text-slate-200 text-[13px] font-black cursor-pointer" aria-label="Mais ações">⋯</summary>
+      <div class="absolute right-0 mt-1 z-20 w-44 bg-[#0c101a] border border-white/10 rounded-xl p-1">
+        <button onclick="this.closest('details').removeAttribute('open');abrirUnificar()" ${itMenu} text-slate-200">Unificar nomes</button>
+        <button onclick="this.closest('details').removeAttribute('open');abrirOcultos()" ${itMenu} text-slate-200">Ocultar usuários${nOc?' ('+nOc+')':''}</button>
+        ${fech?`<button onclick="reabrirMes()" ${itMenu} text-amber-300">Reabrir mês</button>`:`<button onclick="fecharMes()" ${itMenu} text-emerald-300">Fechar mês</button>`}
+      </div></details>`:'';
+  const aviso800=(adm&&nReg>=800)?`<p class="text-[9px] text-amber-400 font-bold mb-2">⚠ O ponto está com ${nReg} de 1000 registros no aparelho. Feche os meses antigos para não perder o histórico.</p>`:'';
+  el.innerHTML=`<style>details.colab-card>summary{list-style:none}details.colab-card>summary::-webkit-details-marker{display:none}</style>`+bannerFech+topo+aviso800+`<div id="solicBox"></div>
+    <div class="flex items-center gap-2 mb-2">
+      <input type="month" value="${_histMes}" onchange="setHistMes(this.value)" class="inp" style="max-width:11rem" aria-label="Mês" title="Crédito/débito só vale após validação do ADM">
+      ${adm?'<span class="flex-1"></span><button onclick="abrirReparo(-1)" class="px-2 py-1.5 rounded-lg bg-blue-600/25 text-blue-300 text-[9px] font-black uppercase whitespace-nowrap">+ Incluir</button>'+menuAdm:'<p class="text-[9px] text-slate-500 font-bold flex-1">Só vale após validação do ADM</p>'}
+    </div>`
+    +(cardsOrd.join('')||`<div class="flex flex-col items-center justify-center py-16 opacity-30"><i class="fas fa-clock text-5xl text-slate-600 mb-4"></i><p class="text-[10px] font-black">Sem registos neste mês${adm?'':' para '+_escS(AuthService.getNome())}</p></div>`);
   renderSolicBox();
+  _renderSaldoAtual();   // o card "Saldo atual" do topo sempre acompanha o Histórico (mesma conta, mesmo instante)
 }
 
 function renderPorColaborador() {
