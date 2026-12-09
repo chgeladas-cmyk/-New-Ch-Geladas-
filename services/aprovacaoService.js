@@ -183,13 +183,14 @@
     if (!venda) throw new Error('Venda não encontrada');
     if (venda.status !== 'aprovada')
       throw new Error(`Venda está "${venda.status}", esperado "aprovada"`);
-    if (venda._baixouEstoque)
-      throw new Error('Estoque desta venda já foi baixado — reprocessamento bloqueado');
+    // Estoque já baixado mas venda ainda 'aprovada' = validação interrompida.
+    // Não baixa de novo; apenas conclui status, financeiro e fiado.
+    const jaBaixado = !!venda._baixouEstoque;
 
     // ── PASSO 1: Verifica estoque disponível ──────────────────────
     // Câmbios não movimentam estoque — pula verificação e baixa
     const ES = window.CH.EstoqueService;
-    if (ES && !venda._cambio) {
+    if (ES && !venda._cambio && !jaBaixado) {
       const errosEstoque = [];
       for (const item of venda.itens || []) {
         const prod = ES.getProduto(item.prodId);
@@ -211,7 +212,7 @@
     let baixaOk    = true;   // câmbio sempre ok (sem estoque)
     let baixaErros = [];
 
-    if (!venda._cambio) {
+    if (!venda._cambio && !jaBaixado) {
       baixaOk = false;
       if (ES?.baixarEstoqueVendaLote) {
         try {
@@ -265,7 +266,7 @@
     if (vendaAtualizada?._fiado && vendaAtualizada._fiadoClienteId) {
       Store.mutateFiado(fiado => {
         const cx = fiado.find(x => x.id === vendaAtualizada._fiadoClienteId);
-        if (!cx) return;
+        if (!cx || cx.movimentacoes?.some(m => m.tipo === 'fiado' && m.vendaId === vendaId)) return;
         cx.saldo = (cx.saldo || 0) + (vendaAtualizada.total || 0);
         if (!Array.isArray(cx.movimentacoes)) cx.movimentacoes = [];
         cx.movimentacoes.unshift({
@@ -425,7 +426,7 @@
       _processandoLote = false;
     }
 
-    return { total: pendentes.length, erros };
+    return { total: pendentes.length, sucesso: erros.length ? 0 : ids.length, erros };
   }
 
   // ── VALIDAR EM LOTE ───────────────────────────────────────────────
@@ -447,11 +448,8 @@
       for (const venda of aprovadas) {
         try {
           // PASSO 1: Verifica estoque (câmbios pulam — não movimentam estoque)
-          if (venda._baixouEstoque) {
-            erros.push({ id: venda.id, erro: 'Estoque já baixado — reprocessamento bloqueado' });
-            continue;
-          }
-          if (ES && !venda._cambio) {
+          const jaBaixado = !!venda._baixouEstoque;
+          if (ES && !venda._cambio && !jaBaixado) {
             const errosEstoque = [];
             for (const item of venda.itens || []) {
               const prod = ES.getProduto(item.prodId);
@@ -477,7 +475,7 @@
           let baixaOk    = true;   // câmbio ok sem baixa
           let baixaErros = [];
 
-          if (!venda._cambio) {
+          if (!venda._cambio && !jaBaixado) {
             baixaOk = false;
             if (ES?.baixarEstoqueVendaLote) {
               const res = await ES.baixarEstoqueVendaLote(venda);
@@ -524,6 +522,9 @@
             }
           });
 
+          // Envia já: a baixa da próxima venda dispara o listener, que traz a
+          // versão antiga ('aprovada') do servidor por cima das não enviadas.
+          _sync(venda.id);
           validadas.push(venda.id);
 
           // PASSO 5: Financeiro
@@ -534,7 +535,7 @@
           if (venda._fiado && venda._fiadoClienteId) {
             Store.mutateFiado(fiado => {
               const cx = fiado.find(x => x.id === venda._fiadoClienteId);
-              if (!cx) return;
+              if (!cx || cx.movimentacoes?.some(m => m.tipo === 'fiado' && m.vendaId === venda.id)) return;
               cx.saldo = (cx.saldo || 0) + (venda.total || 0);
               if (!Array.isArray(cx.movimentacoes)) cx.movimentacoes = [];
               cx.movimentacoes.unshift({
@@ -557,8 +558,6 @@
           console.error(`[Lote] ✗ Venda ${venda.id} falhou:`, e.message);
         }
       }
-
-      if (validadas.length > 0) _syncLote(validadas);
 
       const temFiado = aprovadas.some(v => v._fiado && v._fiadoClienteId);
       if (temFiado && window.CH.SyncQueue)

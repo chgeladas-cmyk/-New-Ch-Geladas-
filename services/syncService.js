@@ -103,6 +103,18 @@
     }
   }
 
+  // Atualiza SOMENTE um item na fila persistida. Regravar o snapshot antigo da
+  // fila apagava o que foi enfileirado durante o envio (status da venda e
+  // receita do financeiro se perdiam).
+  function _persistirItem(item) {
+    const atual = _loadQueue();
+    const idx = atual.findIndex(i => i.id === item.id);
+    if (idx < 0) return; // removido por limparFila()
+    if (item.status === 'concluido') atual.splice(idx, 1);
+    else atual[idx] = item;
+    _saveQueue(atual);
+  }
+
   // ── Processar fila completa ──────────────────────────────────────
   async function processar() {
     if (_processing) return;
@@ -159,9 +171,12 @@
 
       console.info(`[SyncQueue] Processando ${pendentes.length} item(ns)...`);
 
-      for (const item of pendentes) {
+      for (const antigo of pendentes) {
+        // relê o item: pode ter recebido dados novos (colapso) durante o loop
+        const item = _loadQueue().find(i => i.id === antigo.id);
+        if (!item) continue;
         item.status = 'processando';
-        _saveQueue(q);
+        _persistirItem(item);
 
         try {
           await _processItem(item);
@@ -182,7 +197,10 @@
           );
           EventBus.emit('sync:error', { colecao: item.colecao, erro: e.message, tentativa: item.tentativas });
         }
+        _persistirItem(item);
       }
+
+      q = _loadQueue(); // inclui o que entrou durante o processamento
 
       // FIX: Remove concluídos. Erros definitivos são logados antes de descartar
       // para garantir rastreabilidade — antes desapareciam silenciosamente.
