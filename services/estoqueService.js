@@ -957,6 +957,53 @@
     return mov;
   }
 
+  /**
+   * Edição de produto (modal do estoque.html) — ÚNICO caminho de escrita.
+   * 1) quantidade mudou → ajustarEstoque (transação + movimentação + lote + auditoria),
+   *    calculada contra o valor ANTES de qualquer alteração local;
+   * 2) metadados (nome, custo, preço, categoria, packs) → atualizarProduto, que grava via
+   *    Store.mutateEstoque (SyncQueue). Sem FirebaseService.salvar paralelo.
+   * @returns {{ produto, mov, antes, depois, delta, refId }}
+   */
+  async function salvarEdicao(id, dados = {}, { motivo = 'Edição' } = {}) {
+    const prod = getProduto(id);
+    if (!prod) throw new Error(`Produto ${id} não encontrado`);
+    const nome = String(dados.nome ?? prod.nome ?? '').trim();
+    if (!nome) throw new Error('Nome obrigatório');
+
+    const antes = prod.estoqueAtual ?? prod.qtdUn ?? 0;
+    const novaQtd = dados.qtdUn != null ? Number(dados.qtdUn) : antes;
+
+    let mov = null;
+    if (novaQtd !== antes) mov = await ajustarEstoque(id, novaQtd, motivo || 'Edição');
+
+    const campos = { nome };
+    for (const k of ['custoUn', 'precoUn', 'categoria', 'packs']) if (dados[k] !== undefined) campos[k] = dados[k];
+    const produto = atualizarProduto(id, campos);
+
+    return { produto, mov, antes, depois: novaQtd, delta: novaQtd - antes, refId: mov?.id || id };
+  }
+
+  /**
+   * Cadastro/edição vindo do formulário do estoque.html.
+   * Com dados.id → salvarEdicao; sem id → adicionarProduto.
+   */
+  async function salvarProduto(dados = {}) {
+    const nome = String(dados.nome || '').trim();
+    if (!nome) throw new Error('Nome obrigatório');
+    if (dados.id) return salvarEdicao(dados.id, { ...dados, nome }, { motivo: dados.motivo || 'Edição' });
+
+    const produto = adicionarProduto({
+      nome,
+      qtdUn:     Number(dados.qtdUn)  || 0,
+      custoUn:   Number(dados.custoUn)  || 0,
+      precoUn:   Number(dados.precoUn)  || 0,
+      categoria: dados.categoria || '',
+      packs:     Array.isArray(dados.packs) ? dados.packs : [],
+    });
+    return { produto, mov: null, antes: 0, depois: produto.qtdUn, delta: produto.qtdUn, refId: produto.id, criado: true };
+  }
+
   /** Cancelamento de venda — estorna o estoque */
   async function cancelarVenda(vendaId, itens) {
     const movs = [];
@@ -1185,6 +1232,8 @@
     baixarEstoqueVenda,
     registrarAvaria,
     ajustarEstoque,
+    salvarProduto,
+    salvarEdicao,
     cancelarVenda,
     getMovimentacoes,
     getMovimentacoesHoje,
