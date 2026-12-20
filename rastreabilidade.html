@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#04060d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CH Geladas">
+<title>Rastreabilidade — CH Geladas</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800;900&display=swap');
+*{box-sizing:border-box;}
+body{font-family:'Plus Jakarta Sans',sans-serif;background:#060810;background-image:radial-gradient(ellipse at 80% 20%,rgba(16,185,129,.04) 0%,transparent 60%);color:#f1f5f9;min-height:100vh;touch-action:manipulation;}
+#lock{position:fixed;inset:0;z-index:9999;background:radial-gradient(ellipse at 50% 40%,#0a1f18 0%,#060810 70%);display:flex;align-items:center;justify-content:center;}
+#lock.hidden{display:none;}
+.modal{position:fixed;inset:0;z-index:100;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.8);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,visibility .2s;}
+.modal.open{opacity:1;visibility:visible;pointer-events:auto;}
+.modal-box{background:rgba(13,17,23,.99);border:1px solid rgba(255,255,255,.09);border-radius:1.75rem 1.75rem 0 0;width:100%;max-width:880px;max-height:94vh;display:flex;flex-direction:column;box-shadow:0 -24px 64px rgba(0,0,0,.6);}
+@media(min-width:768px){.modal{align-items:center;padding:1rem}.modal-box{border-radius:1.75rem;max-height:90vh;}}
+.inp{font-size:16px!important;padding:10px 12px;color:#fff;background:#1e293b;border:2px solid #334155;border-radius:.75rem;width:100%;outline:none;transition:all .2s;font-family:inherit;}
+.inp:focus{border-color:#10b981!important;box-shadow:0 0 0 3px rgba(16,185,129,.2)!important;background:#0f172a;}
+.inp::placeholder{color:#64748b;}
+.lbl{color:#34d399;font-size:.58rem;font-weight:800;text-transform:uppercase;letter-spacing:.08em;margin-bottom:.25rem;display:block;}
+.badge{display:inline-flex;align-items:center;border-radius:9999px;font-size:.58rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;padding:.18rem .5rem;white-space:nowrap;}
+.b-blue{background:rgba(59,130,246,.15);color:#60a5fa;}.b-green{background:rgba(16,185,129,.15);color:#34d399;}.b-amber{background:rgba(245,158,11,.15);color:#fbbf24;}.b-red{background:rgba(239,68,68,.15);color:#f87171;}.b-slate{background:rgba(148,163,184,.15);color:#94a3b8;}.b-purple{background:rgba(168,85,247,.15);color:#c084fc;}
+.card{background:rgba(13,17,23,.85);border:1px solid rgba(255,255,255,.06);border-left:3px solid #10b981;border-radius:1.1rem;padding:.85rem 1rem;cursor:pointer;transition:all .15s;}
+.card:hover{border-color:rgba(16,185,129,.35);}
+.card.warn{border-left-color:#f59e0b;}.card.bad{border-left-color:#ef4444;}.card.mute{border-left-color:#475569;}
+.stat{background:rgba(13,17,23,.85);border:1px solid rgba(255,255,255,.06);border-radius:1.1rem;padding:.8rem;}
+.k{font-size:7.5px;color:#64748b;text-transform:uppercase;font-weight:800;letter-spacing:.05em;}
+.v{font-size:.8rem;font-weight:900;margin-top:.1rem;}
+.tab-btn{padding:.55rem .9rem;font-size:.62rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;border-radius:.75rem .75rem 0 0;color:#4b5563;border-bottom:2px solid transparent;transition:all .15s;cursor:pointer;white-space:nowrap;}
+.tab-btn.active{color:#34d399;border-bottom-color:#10b981;background:rgba(16,185,129,.07);}
+.tab-pane{display:none;}.tab-pane.active{display:block;}
+.row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;background:rgba(15,23,42,.6);border:1px solid rgba(255,255,255,.05);border-radius:.8rem;padding:.55rem .75rem;}
+.link{cursor:pointer;color:#34d399;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px;font-weight:800;}
+.sec{font-size:.6rem;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:#34d399;margin:1rem 0 .4rem;}
+#toast{min-width:220px;position:fixed;bottom:1.5rem;left:50%;transform:translateX(-50%) translateY(4rem);opacity:0;pointer-events:none;z-index:200;transition:opacity .25s,transform .25s;background:rgba(13,17,23,.98);border:1px solid rgba(255,255,255,.09);border-radius:1rem;padding:.7rem 1.1rem;}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+.no-scroll{-ms-overflow-style:none;scrollbar-width:none;overflow-x:auto;}.no-scroll::-webkit-scrollbar{display:none;}
+.scroll{overflow-y:auto;-webkit-overflow-scrolling:touch;}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}
+</style>
+</head>
+<body>
+
+<div id="lock">
+  <div style="background:rgba(13,17,23,.95);border:1px solid rgba(255,255,255,.08);border-radius:2.5rem;padding:2.5rem;width:100%;max-width:360px;margin:0 1rem;text-align:center;">
+    <div class="text-5xl mb-4">🔎</div>
+    <h1 class="text-2xl font-black mb-1 uppercase">CH <span class="text-emerald-400">GELADAS</span></h1>
+    <p class="text-[9px] text-slate-600 font-bold uppercase tracking-widest mb-8">Central de Rastreabilidade</p>
+    <input type="password" id="loginSenha" autocomplete="current-password" class="w-full bg-slate-950 border-2 border-slate-800 focus:border-emerald-500 p-4 rounded-2xl text-left outline-none text-white transition-all font-sans mb-4" placeholder="🔒 PIN">
+    <div id="lockError" class="hidden text-[10px] text-red-400 font-bold mb-3"></div>
+    <button data-act="login" class="w-full bg-emerald-600 hover:bg-emerald-500 py-4 rounded-xl font-black uppercase text-xs tracking-widest transition-all"><i class="fas fa-unlock-alt mr-2"></i>Entrar</button>
+    <div class="mt-6"><a href="estoque.html" class="text-[9px] text-slate-700 hover:text-slate-500 font-bold uppercase tracking-widest">← Estoque</a></div>
+  </div>
+</div>
+
+<div id="app" class="hidden flex flex-col min-h-screen">
+  <header class="sticky top-0 z-40 px-4 py-3 flex justify-between items-center" style="background:rgba(6,8,16,.96);border-bottom:1px solid rgba(255,255,255,.04);">
+    <div class="flex items-center gap-3">
+      <a href="estoque.html" class="w-8 h-8 rounded-lg bg-slate-900 border border-white/5 flex items-center justify-center text-slate-500 hover:text-emerald-400"><i class="fas fa-arrow-left text-xs"></i></a>
+      <div>
+        <h1 class="text-[10px] font-black uppercase tracking-widest text-emerald-400">Central de Rastreabilidade</h1>
+        <p class="text-[8px] text-slate-600 font-bold">FIFO (referência) × Custo médio ponderado (comparativo)</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <button data-act="exportar" class="px-3 h-8 rounded-lg bg-emerald-600/20 border border-emerald-500/25 text-emerald-300 font-black text-[9px] uppercase flex items-center gap-1.5"><i class="fas fa-file-csv"></i><span class="hidden sm:inline">Exportar</span></button>
+      <button data-act="logout" class="w-8 h-8 rounded-lg bg-slate-900 border border-white/5 flex items-center justify-center text-slate-500 hover:text-red-400"><i class="fas fa-power-off text-xs"></i></button>
+    </div>
+  </header>
+
+  <!-- FILTROS -->
+  <section class="px-3 pt-3 max-w-5xl mx-auto w-full">
+    <details id="filtros" class="bg-slate-900/40 border border-white/5 rounded-2xl" open>
+      <summary class="px-4 py-2.5 text-[10px] font-black uppercase tracking-widest text-slate-400 cursor-pointer flex items-center justify-between">
+        <span><i class="fas fa-filter mr-2 text-emerald-400"></i>Filtros <span id="filtrosAtivos" class="badge b-green ml-1 hidden"></span></span>
+      </summary>
+      <div class="px-3 pb-3 grid grid-cols-2 lg:grid-cols-4 gap-2">
+        <div class="col-span-2 lg:col-span-4"><label class="lbl">Busca livre</label><input id="fBusca" class="inp" placeholder="Produto, fornecedor, código…"></div>
+        <div><label class="lbl">Produto</label><select id="fProduto" class="inp"><option value="">Todos</option></select></div>
+        <div><label class="lbl">Fornecedor</label><select id="fFornecedor" class="inp"><option value="">Todos</option></select></div>
+        <div><label class="lbl">De</label><input id="fDe" type="date" class="inp"></div>
+        <div><label class="lbl">Até</label><input id="fAte" type="date" class="inp"></div>
+        <div><label class="lbl">Lote (código)</label><input id="fLote" class="inp mono" placeholder="ex.: id00012"></div>
+        <div><label class="lbl">Venda (código)</label><input id="fVenda" class="inp mono" placeholder="ex.: id00034"></div>
+        <div><label class="lbl">Operador</label><input id="fOperador" class="inp" placeholder="Nome"></div>
+        <div class="flex items-end"><button data-act="limpar" class="w-full py-2.5 rounded-xl bg-slate-800 text-slate-300 font-black text-[10px] uppercase">Limpar filtros</button></div>
+      </div>
+    </details>
+  </section>
+
+  <div class="px-4 pt-3 flex gap-1 border-b border-white/5 no-scroll max-w-5xl mx-auto w-full">
+    <button data-aba="produtos" class="tab-btn active">📦 Produtos</button>
+    <button data-aba="vendas" class="tab-btn">🧾 Vendas</button>
+    <button data-aba="lotes" class="tab-btn">🏷️ Lotes</button>
+    <button data-aba="rentab" class="tab-btn">💰 Rentabilidade</button>
+    <button data-aba="integridade" class="tab-btn">🛡️ Integridade <span id="badgeInteg" class="badge b-red ml-1 hidden"></span></button>
+  </div>
+
+  <main class="flex-1 p-3 lg:p-4 max-w-5xl mx-auto w-full pb-16">
+    <div id="pane-produtos" class="tab-pane active space-y-2"></div>
+    <div id="pane-vendas" class="tab-pane space-y-2"></div>
+    <div id="pane-lotes" class="tab-pane space-y-2"></div>
+    <div id="pane-rentab" class="tab-pane space-y-3"></div>
+    <div id="pane-integridade" class="tab-pane space-y-3"></div>
+  </main>
+</div>
+
+<!-- FICHA (produto / venda / lote) -->
+<div id="modalFicha" class="modal">
+  <div class="modal-box">
+    <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/5">
+      <button data-act="voltar" id="btnVoltar" class="w-8 h-8 rounded-lg bg-slate-900 border border-white/5 text-slate-400 flex items-center justify-center"><i class="fas fa-arrow-left text-xs"></i></button>
+      <div class="flex-1 min-w-0"><p id="fichaTipo" class="text-[8px] text-slate-600 font-black uppercase tracking-widest"></p><h2 id="fichaTitulo" class="text-sm font-black truncate"></h2></div>
+      <button data-act="exportarFicha" class="px-3 h-8 rounded-lg bg-emerald-600/20 border border-emerald-500/25 text-emerald-300 font-black text-[9px] uppercase"><i class="fas fa-file-csv"></i></button>
+      <button data-act="fechar" class="w-8 h-8 rounded-lg bg-slate-900 border border-white/5 text-slate-400 flex items-center justify-center"><i class="fas fa-times text-xs"></i></button>
+    </div>
+    <div id="fichaCorpo" class="scroll p-4 space-y-1"></div>
+  </div>
+</div>
+<div id="toast" class="flex items-center gap-3"><div id="toastIcon" class="w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 text-sm font-black"></div><div><span id="toastMsg" class="text-[11px] font-black uppercase tracking-wide block"></span><span id="toastSub" class="text-[9px] text-slate-500 font-bold"></span></div></div>
+
+<script src="core.js"></script>
+<script src="./services/permissoesService.js"></script>
+<script src="./services/userService.js"></script>
+<script src="./services/syncService.js"></script>
+<script src="./services/auditService.js"></script>
+<script src="./services/syncMonitor.js"></script>
+<script src="./services/backupService.js"></script>
+<script src="./services/tenantService.js"></script>
+<script src="./services/custoService.js"></script>
+<script src="./services/loteService.js"></script>
+<script src="./services/estoqueService.js"></script>
+<script src="./services/rentabilidadeService.js"></script>
+<script src="./services/reconciliationService.js"></script>
+<script>
+'use strict';
+/* Central de Rastreabilidade — SOMENTE LEITURA (exceto o botão "Reprocessar custeio" da aba Integridade).
+   Tudo vem de RentabilidadeService (que lê lotes + movimentações + vendas já gravados). Nenhum custo é
+   recalculado com o preço/custo atual do produto. */
+(function () {
+  const { Store, AuthService, Utils, EventBus, UIService } = window.CH;
+  const RS = () => window.CH.RentabilidadeService;
+  const ES = () => window.CH.EstoqueService;
+
+  // ── helpers ────────────────────────────────────────────────────
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const R$ = (v) => Utils.formatCurrency(Number(v) || 0);
+  const N = (v) => (Math.round((Number(v) || 0) * 1000) / 1000).toLocaleString('pt-BR');
+  const P = (v) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+  const C6 = (v) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+  const dt = (iso) => { if (!iso) return '—'; const d = new Date(iso); return isNaN(d) ? '—' : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); };
+  const dia = (d) => d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—';
+  const sh = (id) => String(id || '').slice(0, 8);
+  const cor = (v) => (Number(v) < 0 ? 'text-red-400' : 'text-emerald-400');
+  const LIM = 100;
+
+  const SITUACAO = {
+    ok: ['b-green', 'Custeada'], legado: ['b-slate', 'Estoque legado'], pendente: ['b-amber', 'Custeio pendente'],
+    cancelada: ['b-red', 'Cancelada'], misto: ['b-blue', 'Parcial / legado'], sem_itens: ['b-slate', 'Sem itens'],
+    sem_custeio: ['b-amber', 'Sem lote'], parcial: ['b-amber', 'Parcial'],
+  };
+  const badgeSit = (s) => { const [c, t] = SITUACAO[s] || ['b-slate', s]; return `<span class="badge ${c}">${t}</span>`; };
+
+  let aba = 'produtos';
+  let limites = { produtos: LIM, vendas: LIM, lotes: LIM };
+  let pilha = [];                 // navegação das fichas: [{t:'venda'|'produto'|'lote', id}]
+  let exportacaoAbaAtual = null;  // {linhas, colunas, nome}
+  let exportacaoFicha = null;
+
+  function toast(t, s, tipo) { UIService.showToast(t, s || '', tipo || 'success'); }
+
+  // ── filtros ────────────────────────────────────────────────────
+  function filtros() {
+    const v = (id) => ($(id)?.value || '').trim();
+    return { busca: v('fBusca'), produtoId: v('fProduto'), fornecedorId: v('fFornecedor'), de: v('fDe'), ate: v('fAte'),
+             lote: v('fLote').toLowerCase(), venda: v('fVenda').toLowerCase(), operador: v('fOperador') };
+  }
+  function contarFiltros(f) { return Object.values(f).filter(Boolean).length; }
+  const lotesDoCodigo = (code) => code ? Store.getLotes().filter(l => String(l.id).toLowerCase().startsWith(code)).map(l => l.id) : null;
+  const vendasDoCodigo = (code) => code ? Store.getVendas().filter(v => String(v.id).toLowerCase().startsWith(code)).map(v => v.id) : null;
+
+  function popularSelects() {
+    const prods = new Map();
+    Store.getLotes().forEach(l => prods.set(l.produtoId, l.produtoNome || l.produtoId));
+    Store.getEstoque().forEach(p => prods.set(p.id, p.nome));
+    const forn = new Map();
+    Store.getLotes().forEach(l => { if (l.fornecedorId) forn.set(l.fornecedorId, l.fornecedorNome || l.fornecedorId); });
+    const keep = (sel, mapa, rotulo) => {
+      const el = $(sel); if (!el) return; const atual = el.value;
+      el.innerHTML = `<option value="">${rotulo}</option>` + [...mapa.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])))
+        .map(([id, nome]) => `<option value="${esc(id)}">${esc(nome)}</option>`).join('');
+      el.value = atual;
+    };
+    keep('fProduto', prods, 'Todos'); keep('fFornecedor', forn, 'Todos');
+  }
+
+  // ── navegação ──────────────────────────────────────────────────
+  function trocarAba(nova) {
+    aba = nova;
+    document.querySelectorAll('[data-aba]').forEach(b => b.classList.toggle('active', b.dataset.aba === nova));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + nova));
+    renderAba();
+  }
+
+  function renderAba() {
+    const f = filtros();
+    const n = contarFiltros(f);
+    const b = $('filtrosAtivos'); if (b) { b.textContent = n; b.classList.toggle('hidden', n === 0); }
+    try {
+      ({ produtos: renderProdutos, vendas: renderVendas, lotes: renderLotes, rentab: renderRentab, integridade: renderIntegridade })[aba](f);
+    } catch (e) {
+      console.error('[Rastreabilidade]', e);
+      $('pane-' + aba).innerHTML = `<div class="stat text-center text-red-400 text-xs font-bold">Erro ao montar a tela: ${esc(e.message)}</div>`;
+    }
+    atualizarBadgeIntegridade();
+  }
+
+  const vazio = (msg) => `<div class="stat text-center py-8"><p class="text-[10px] font-black uppercase text-slate-600">${msg}</p></div>`;
+  const maisBtn = (aba_, total, mostrados) => total > mostrados ? `<button data-act="mais" data-aba-lista="${aba_}" class="w-full py-3 rounded-xl bg-slate-800 text-slate-300 font-black text-[10px] uppercase">Mostrar mais (${mostrados} de ${total})</button>` : '';
+
+  // ── PRODUTOS ───────────────────────────────────────────────────
+  function renderProdutos(f) {
+    let linhas = RS().listarProdutos({ produtoId: f.produtoId, fornecedorId: f.fornecedorId, busca: f.busca }).linhas;
+    const lotesFiltro = lotesDoCodigo(f.lote);
+    if (lotesFiltro) { const pids = new Set(Store.getLotes().filter(l => lotesFiltro.includes(l.id)).map(l => l.produtoId)); linhas = linhas.filter(l => pids.has(l.produtoId)); }
+    const vIds = vendasDoCodigo(f.venda);
+    if (vIds) { const pids = new Set(); vIds.forEach(id => (Store.getVendas().find(v => v.id === id)?.itens || []).forEach(i => pids.add(i.prodId))); linhas = linhas.filter(l => pids.has(l.produtoId)); }
+
+    exportacaoAbaAtual = { nome: 'produtos', linhas: linhas.filter(l => !l.legado), colunas: [
+      { k: 'produtoNome', t: 'Produto' }, { k: 'quantidadeRecebida', t: 'Qtd recebida' }, { k: 'quantidadeVendida', t: 'Qtd vendida (líq.)' },
+      { k: 'quantidadePerdida', t: 'Qtd perdida' }, { k: 'quantidadeDevolvidaCliente', t: 'Qtd devolvida cliente' },
+      { k: 'quantidadeDevolvidaFornecedor', t: 'Qtd devolvida fornecedor' }, { k: 'quantidadeDisponivel', t: 'Qtd disponível' },
+      { k: 'receitaLiquida', t: 'Receita líquida' }, { k: 'cmvFIFO', t: 'CMV FIFO' }, { k: 'cmvCMP', t: 'CMV CMP' },
+      { k: 'lucroFIFO', t: 'Lucro bruto FIFO' }, { k: 'lucroCMP', t: 'Lucro bruto CMP' }, { k: 'margemFIFO', t: 'Margem FIFO %' }, { k: 'margemCMP', t: 'Margem CMP %' },
+      { k: 'valorEstoqueFIFO', t: 'Valor estoque FIFO' }, { k: 'valorEstoqueCMP', t: 'Valor estoque CMP' }, { k: 'cmpAtual', t: 'CMP atual' },
+      { k: 'conciliacao', t: 'Conciliado', f: l => l.conciliacao?.ok },
+    ] };
+
+    const el = $('pane-produtos');
+    if (!linhas.length) { el.innerHTML = vazio('Nenhum produto encontrado'); return; }
+    const mostrar = linhas.slice(0, limites.produtos);
+    el.innerHTML = `<p class="text-[9px] text-slate-600 font-bold">${linhas.length} produto(s) · toque para abrir a ficha completa</p>` + mostrar.map(l => {
+      if (l.legado) return `<div class="card mute" data-go="produto" data-id="${esc(l.produtoId)}"><div class="flex justify-between gap-2"><p class="text-xs font-black">${esc(l.produtoNome)}</p><span class="badge b-slate">Estoque legado</span></div><p class="text-[9px] text-slate-500 font-bold mt-1">${N(l.quantidadeDisponivel)} un em estoque · sem lote de compra → sem origem/custo rastreável</p></div>`;
+      const div = !l.conciliacao.ok;
+      return `<div class="card ${div ? 'bad' : (l.lucroFIFO < 0 ? 'warn' : '')}" data-go="produto" data-id="${esc(l.produtoId)}">
+        <div class="flex justify-between gap-2 items-start"><p class="text-xs font-black">${esc(l.produtoNome)}</p>
+          <div class="flex gap-1 flex-wrap justify-end">${div ? '<span class="badge b-red">Saldo não concilia</span>' : ''}${l.cmpReconstruido ? '<span class="badge b-purple">CMP reconstruído</span>' : ''}</div></div>
+        <div class="grid grid-cols-4 gap-2 mt-2">
+          <div><p class="k">Disponível</p><p class="v">${N(l.quantidadeDisponivel)}</p></div>
+          <div><p class="k">Vendido</p><p class="v">${N(l.quantidadeVendida)}</p></div>
+          <div><p class="k">Lucro FIFO</p><p class="v ${cor(l.lucroFIFO)}">${R$(l.lucroFIFO)}</p></div>
+          <div><p class="k">Lucro CMP</p><p class="v ${cor(l.lucroCMP)}">${R$(l.lucroCMP)}</p></div>
+        </div></div>`;
+    }).join('') + maisBtn('produtos', linhas.length, mostrar.length);
+  }
+
+  // ── VENDAS ─────────────────────────────────────────────────────
+  function listarVendasFiltradas(f, limite) {
+    const base = { de: f.de, ate: f.ate, produtoId: f.produtoId, fornecedorId: f.fornecedorId, operador: f.operador, busca: f.busca, limite };
+    const lotes = lotesDoCodigo(f.lote);
+    let linhas;
+    if (lotes) {
+      const mapa = new Map();
+      lotes.slice(0, 10).forEach(id => RS().listarVendas({ ...base, loteId: id, limite: Infinity }).linhas.forEach(l => mapa.set(l.vendaId, l)));
+      linhas = [...mapa.values()].sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1));
+    } else linhas = RS().listarVendas(base).linhas;
+    if (f.venda) linhas = linhas.filter(l => String(l.vendaId).toLowerCase().startsWith(f.venda));
+    return linhas;
+  }
+
+  function renderVendas(f) {
+    const linhas = listarVendasFiltradas(f, 2000);
+    exportacaoAbaAtual = { nome: 'vendas', linhas, colunas: [
+      { k: 'data', t: 'Data', f: l => dia(l.data) }, { k: 'hora', t: 'Hora' }, { k: 'vendaId', t: 'Venda' }, { k: 'operador', t: 'Operador' },
+      { k: 'formaPgto', t: 'Pagamento' }, { k: 'statusVenda', t: 'Status' }, { k: 'situacao', t: 'Custeio' },
+      { k: 'receitaBruta', t: 'Receita bruta' }, { k: 'desconto', t: 'Desconto' }, { k: 'receitaLiquida', t: 'Receita líquida' },
+      { k: 'receitaCusteada', t: 'Receita custeada' }, { k: 'cmvFIFO', t: 'CMV FIFO' }, { k: 'cmvCMP', t: 'CMV CMP' },
+      { k: 'lucroFIFO', t: 'Lucro FIFO' }, { k: 'lucroCMP', t: 'Lucro CMP' }, { k: 'margemFIFO', t: 'Margem FIFO %' }, { k: 'margemCMP', t: 'Margem CMP %' },
+    ] };
+    const el = $('pane-vendas');
+    if (!linhas.length) { el.innerHTML = vazio('Nenhuma venda encontrada'); return; }
+    const mostrar = linhas.slice(0, limites.vendas);
+    el.innerHTML = `<p class="text-[9px] text-slate-600 font-bold">${linhas.length} venda(s) · toque para ver itens, lotes de origem, custo e lucro</p>` + mostrar.map(l => {
+      const canc = l.situacao === 'cancelada';
+      return `<div class="card ${canc ? 'mute' : (l.situacao === 'pendente' ? 'warn' : '')}" data-go="venda" data-id="${esc(l.vendaId)}">
+        <div class="flex justify-between gap-2 items-start">
+          <div><p class="text-xs font-black">${dia(l.data)} ${esc(l.hora)} <span class="mono text-slate-600 text-[9px]">#${esc(sh(l.vendaId))}</span></p>
+          <p class="text-[9px] text-slate-500 font-bold">${esc(l.operador || '—')} · ${esc(l.formaPgto)} · ${l.itens} item(ns)${l.desconto ? ' · desc. ' + R$(l.desconto) : ''}</p></div>
+          ${badgeSit(l.situacao)}</div>
+        ${canc ? '' : `<div class="grid grid-cols-4 gap-2 mt-2">
+          <div><p class="k">Receita líq.</p><p class="v">${R$(l.receitaLiquida)}</p></div>
+          <div><p class="k">CMV FIFO</p><p class="v text-slate-300">${R$(l.cmvFIFO)}</p></div>
+          <div><p class="k">Lucro FIFO</p><p class="v ${cor(l.lucroFIFO)}">${R$(l.lucroFIFO)}</p></div>
+          <div><p class="k">Lucro CMP</p><p class="v ${cor(l.lucroCMP)}">${R$(l.lucroCMP)}</p></div></div>`}</div>`;
+    }).join('') + maisBtn('vendas', linhas.length, mostrar.length);
+  }
+
+  // ── LOTES ──────────────────────────────────────────────────────
+  function renderLotes(f) {
+    let linhas = RS().listarLotes({ de: f.de, ate: f.ate, produtoId: f.produtoId, fornecedorId: f.fornecedorId, busca: f.busca, limite: 5000 }).linhas;
+    const lotes = lotesDoCodigo(f.lote);
+    if (lotes) linhas = linhas.filter(l => lotes.includes(l.loteId));
+    const vIds = vendasDoCodigo(f.venda);
+    if (vIds) {
+      const ids = new Set();
+      vIds.forEach(id => { const fv = RS().getFichaVenda(id); (fv?.itens || []).forEach(i => i.lotes.forEach(x => ids.add(x.loteId))); });
+      linhas = linhas.filter(l => ids.has(l.loteId));
+    }
+    exportacaoAbaAtual = { nome: 'lotes', linhas, colunas: [
+      { k: 'loteId', t: 'Lote' }, { k: 'produtoNome', t: 'Produto' }, { k: 'fornecedorNome', t: 'Fornecedor' }, { k: 'dataCompra', t: 'Data entrada', f: l => dia(l.dataCompra) },
+      { k: 'tipoLote', t: 'Tipo' }, { k: 'quantidadeInicial', t: 'Qtd inicial' }, { k: 'vendidoLiquido', t: 'Vendida (líq.)' }, { k: 'perdido', t: 'Perdida' },
+      { k: 'ajusteSaida', t: 'Ajuste (−)' }, { k: 'devolvidoFornecedor', t: 'Devolvida fornecedor' }, { k: 'quantidadeRestante', t: 'Restante' },
+      { k: 'custoUnitario', t: 'Custo unitário' }, { k: 'valorTotal', t: 'Valor total' }, { k: 'valorRestante', t: 'Valor restante' }, { k: 'status', t: 'Status' },
+      { k: 'conciliacao', t: 'Conciliado', f: l => l.conciliacao.ok },
+    ] };
+    const el = $('pane-lotes');
+    if (!linhas.length) { el.innerHTML = vazio('Nenhum lote encontrado'); return; }
+    const mostrar = linhas.slice(0, limites.lotes);
+    el.innerHTML = `<p class="text-[9px] text-slate-600 font-bold">${linhas.length} lote(s) · toque para ver vendas, perdas, devoluções e ajustes</p>` + mostrar.map(l => `
+      <div class="card ${!l.conciliacao.ok ? 'bad' : (l.status === 'esgotado' ? 'mute' : '')}" data-go="lote" data-id="${esc(l.loteId)}">
+        <div class="flex justify-between gap-2 items-start">
+          <div><p class="text-xs font-black">${esc(l.produtoNome)} <span class="mono text-slate-600 text-[9px]">#${esc(sh(l.loteId))}</span></p>
+          <p class="text-[9px] text-slate-500 font-bold">${dia(l.dataCompra)} · ${esc(l.fornecedorNome || 'sem fornecedor')}</p></div>
+          <div class="flex gap-1 flex-wrap justify-end"><span class="badge ${l.status === 'esgotado' ? 'b-slate' : 'b-green'}">${esc(l.status)}</span>${l.tipoLote === 'AJUSTE_INVENTARIO' ? '<span class="badge b-purple">Ajuste</span>' : ''}${!l.conciliacao.ok ? '<span class="badge b-red">Não concilia</span>' : ''}</div></div>
+        <div class="grid grid-cols-4 gap-2 mt-2">
+          <div><p class="k">Inicial</p><p class="v">${N(l.quantidadeInicial)}</p></div>
+          <div><p class="k">Restante</p><p class="v">${N(l.quantidadeRestante)}</p></div>
+          <div><p class="k">Custo un.</p><p class="v">${R$(l.custoUnitario)}</p></div>
+          <div><p class="k">Valor restante</p><p class="v">${R$(l.valorRestante)}</p></div></div></div>`).join('') + maisBtn('lotes', linhas.length, mostrar.length);
+  }
+
+  // ── RENTABILIDADE (período) ────────────────────────────────────
+  function stat(k, v, cls) { return `<div class="stat text-center"><p class="k">${k}</p><p class="v ${cls || ''}">${v}</p></div>`; }
+  function renderRentab(f) {
+    const r = RS().getRentabilidadePeriodo({ de: f.de, ate: f.ate, produtoId: f.produtoId, fornecedorId: f.fornecedorId, operador: f.operador });
+    const t = r.totais;
+    exportacaoAbaAtual = { nome: 'rentabilidade-produtos', linhas: r.produtos, colunas: [
+      { k: 'produtoNome', t: 'Produto' }, { k: 'quantidade', t: 'Qtd vendida' }, { k: 'receitaLiquida', t: 'Receita líquida' }, { k: 'receitaCusteada', t: 'Receita custeada' },
+      { k: 'cmvFIFO', t: 'CMV FIFO' }, { k: 'cmvCMP', t: 'CMV CMP' }, { k: 'lucroFIFO', t: 'Lucro FIFO' }, { k: 'lucroCMP', t: 'Lucro CMP' },
+      { k: 'margemFIFO', t: 'Margem FIFO %' }, { k: 'margemCMP', t: 'Margem CMP %' },
+    ] };
+    const aviso = t.receitaSemCusteio > 0
+      ? `<div class="stat border-l-4 border-amber-500 text-[10px] font-bold text-amber-300"><i class="fas fa-triangle-exclamation mr-1"></i>${R$(t.receitaSemCusteio)} de receita ficou FORA do lucro porque não há lote de origem (estoque legado ou custeio pendente). Veja a aba Integridade.</div>` : '';
+    $('pane-rentab').innerHTML = `
+      <p class="text-[9px] text-slate-600 font-bold">${t.vendas} venda(s) no período${t.vendasCanceladas ? ' · ' + t.vendasCanceladas + ' cancelada(s) fora dos totais' : ''} · lucro bruto = receita líquida custeada − CMV (sem despesas operacionais)</p>
+      ${aviso}
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        ${stat('Receita bruta', R$(t.receitaBruta))}${stat('Descontos', '− ' + R$(t.desconto), 'text-amber-400')}
+        ${stat('Receita líquida', R$(t.receitaLiquida))}${stat('Receita custeada', R$(t.receitaCusteada))}</div>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="stat" style="border-color:rgba(16,185,129,.35)"><p class="text-[9px] font-black text-emerald-400 uppercase mb-2">FIFO · referência</p>
+          <div class="grid grid-cols-2 gap-2"><div><p class="k">CMV</p><p class="v">${R$(t.cmvFIFO)}</p></div><div><p class="k">Lucro bruto</p><p class="v ${cor(t.lucroFIFO)}">${R$(t.lucroFIFO)}</p></div><div><p class="k">Margem</p><p class="v">${P(t.margemFIFO)}</p></div></div></div>
+        <div class="stat" style="border-color:rgba(168,85,247,.35)"><p class="text-[9px] font-black text-purple-400 uppercase mb-2">Custo médio · comparativo</p>
+          <div class="grid grid-cols-2 gap-2"><div><p class="k">CMV</p><p class="v">${R$(t.cmvCMP)}</p></div><div><p class="k">Lucro bruto</p><p class="v ${cor(t.lucroCMP)}">${R$(t.lucroCMP)}</p></div><div><p class="k">Margem</p><p class="v">${P(t.margemCMP)}</p></div></div></div></div>
+      <div class="grid grid-cols-3 gap-2">
+        ${stat('FIFO − CMP (lucro)', R$(t.diferencaFIFOxCMP), cor(t.diferencaFIFOxCMP))}
+        ${stat('Perdas (custo)', R$(t.custoPerdas), 'text-red-400')}${stat('Ajustes (−) custo', R$(t.custoAjustesSaida), 'text-amber-400')}</div>
+      <p class="sec">Por produto</p>
+      ${r.produtos.length ? r.produtos.map(p => `<div class="card" data-go="produto" data-id="${esc(p.produtoId)}"><div class="flex justify-between gap-2"><p class="text-xs font-black">${esc(p.produtoNome)}</p><p class="text-[9px] text-slate-500 font-bold">${N(p.quantidade)} un</p></div>
+        <div class="grid grid-cols-4 gap-2 mt-2"><div><p class="k">Receita líq.</p><p class="v">${R$(p.receitaLiquida)}</p></div><div><p class="k">CMV FIFO</p><p class="v text-slate-300">${R$(p.cmvFIFO)}</p></div>
+        <div><p class="k">Lucro FIFO</p><p class="v ${cor(p.lucroFIFO)}">${R$(p.lucroFIFO)}</p></div><div><p class="k">Lucro CMP</p><p class="v ${cor(p.lucroCMP)}">${R$(p.lucroCMP)}</p></div></div></div>`).join('') : vazio('Sem vendas no período')}`;
+  }
+
+  // ── INTEGRIDADE ────────────────────────────────────────────────
+  function atualizarBadgeIntegridade() {
+    try {
+      const r = RS().getPendencias().resumo; const n = r.alta + r.media + r.locais;
+      const b = $('badgeInteg'); if (b) { b.textContent = n; b.classList.toggle('hidden', n === 0); }
+    } catch (_) {}
+  }
+  function renderIntegridade() {
+    const pd = RS().getPendencias();
+    const admin = AuthService.isAdmin();
+    exportacaoAbaAtual = { nome: 'integridade', linhas: pd.divergencias, colunas: [
+      { k: 'severidade', t: 'Severidade' }, { k: 'tipo', t: 'Tipo' }, { k: 'produtoNome', t: 'Produto' }, { k: 'detalhe', t: 'Detalhe' },
+    ] };
+    const sevCls = { alta: 'b-red', media: 'b-amber', baixa: 'b-slate' };
+    $('pane-integridade').innerHTML = `
+      <div class="grid grid-cols-4 gap-2">${stat('Altas', pd.resumo.alta, 'text-red-400')}${stat('Médias', pd.resumo.media, 'text-amber-400')}${stat('Baixas', pd.resumo.baixa, 'text-slate-400')}${stat('Neste aparelho', pd.resumo.locais, 'text-blue-400')}</div>
+      <p class="text-[9px] text-slate-600 font-bold">Confere estoque agregado × lotes × histórico de movimentações. Nenhuma quantidade pode sumir sem movimentação identificada.</p>
+      ${pd.pendenciasLocais.length ? `<p class="sec">Pendências registradas neste aparelho</p>` + pd.pendenciasLocais.map(x => `
+        <div class="row"><div class="min-w-0"><p class="text-[10px] font-black">${esc(x.tipo)} <span class="text-slate-600 mono">${esc(sh(x.vendaId || x.produtoId))}</span></p><p class="text-[9px] text-slate-500 font-bold">${dt(x.criadoEm)} · ${esc(x.erro)}</p></div>
+          <div class="flex gap-1 flex-shrink-0">${x.vendaId ? `<button data-go="venda" data-id="${esc(x.vendaId)}" class="px-2 py-1 rounded-lg bg-slate-800 text-[9px] font-black uppercase">Ver</button>` : ''}
+          ${x.vendaId && admin ? `<button data-act="reprocessar" data-id="${esc(x.vendaId)}" class="px-2 py-1 rounded-lg bg-amber-500/20 text-amber-300 text-[9px] font-black uppercase">Reprocessar</button>` : ''}
+          <button data-act="dispensar" data-id="${esc(x.id)}" class="px-2 py-1 rounded-lg bg-slate-800 text-slate-400 text-[9px] font-black uppercase">Dispensar</button></div></div>`).join('') : ''}
+      <p class="sec">Divergências (todos os aparelhos)</p>
+      ${pd.divergencias.length ? pd.divergencias.slice(0, 300).map(d => `
+        <div class="row ${d.produtoId ? 'cursor-pointer' : ''}" ${d.produtoId ? `data-go="produto" data-id="${esc(d.produtoId)}"` : ''}>
+          <div class="min-w-0"><p class="text-[10px] font-black truncate">${esc(d.produtoNome || '—')}</p><p class="text-[9px] text-slate-500 font-bold">${esc(d.detalhe)}</p></div>
+          <div class="flex flex-col items-end gap-1 flex-shrink-0"><span class="badge ${sevCls[d.severidade] || 'b-slate'}">${esc(d.severidade)}</span><span class="text-[8px] text-slate-600 font-bold">${esc(d.tipo)}</span></div></div>`).join('')
+        : `<div class="stat text-center py-6 text-emerald-400 text-[11px] font-black uppercase"><i class="fas fa-circle-check mr-2"></i>Nenhuma divergência encontrada</div>`}`;
+  }
+
+  // ── FICHAS ─────────────────────────────────────────────────────
+  const go = (t, id, txt, extra) => `<span class="link" data-go="${t}" data-id="${esc(id)}">${txt}${extra || ''}</span>`;
+  const kv = (k, v, cls) => `<div class="stat !p-2.5"><p class="k">${k}</p><p class="v ${cls || ''}">${v}</p></div>`;
+  const movLinha = (m) => `<div class="row"><div class="min-w-0"><p class="text-[10px] font-black">${esc(m.tipo)}${m.rollback ? ' (rollback)' : ''} · ${N(m.quantidade)} un${m.custoUnitario != null ? ' × ' + R$(m.custoUnitario) : ''}</p>
+      <p class="text-[9px] text-slate-500 font-bold">${dt(m.timestamp)} · ${esc(m.operador || '')}${m.origem === 'venda' && m.origemId ? ' · venda ' + go('venda', m.origemId, '#' + esc(sh(m.origemId))) : (m.origem ? ' · ' + esc(m.origem) : '')}${m.loteId ? ' · lote ' + go('lote', m.loteId, '#' + esc(sh(m.loteId))) : ''}${m.observacao ? ' · ' + esc(m.observacao) : ''}</p></div>
+      <p class="text-[9px] text-slate-500 font-bold flex-shrink-0">saldo ${m.saldoPosterior != null ? N(m.saldoPosterior) : '—'}${m.cmpUnitario != null ? '<br>CMP ' + R$(m.cmpUnitario) : ''}</p></div>`;
+
+  function fichaProduto(id) {
+    const r = RS().getFichaProduto(id);
+    if (!r) return { titulo: 'Produto não encontrado', tipo: 'Produto', html: vazio('Produto não encontrado') };
+    if (r.legado) {
+      exportacaoFicha = null;
+      return { tipo: 'Produto', titulo: r.produtoNome, html: `
+        <div class="stat border-l-4 border-slate-500 text-[11px] font-bold text-slate-300"><i class="fas fa-box-archive mr-2"></i>${esc(r.mensagem)}</div>
+        <div class="grid grid-cols-2 gap-2">${kv('Em estoque (agregado)', N(r.quantidadeDisponivel) + ' un')}${kv('Lotes', '0')}</div>
+        <p class="sec">Movimentações agregadas recentes</p>
+        ${r.movimentosAgregados.length ? r.movimentosAgregados.slice(0, 40).map(m => `<div class="row"><p class="text-[10px] font-black">${esc(m.tipo)} · ${N(m.quantidade)} un</p><p class="text-[9px] text-slate-500 font-bold">${dt(m.timestamp)} · ${esc(m.origem || '')}</p></div>`).join('') : vazio('Sem movimentações')}` };
+    }
+    exportacaoFicha = { nome: 'produto-' + sh(id), linhas: r.movimentos, colunas: [
+      { k: 'timestamp', t: 'Data/hora', f: m => dt(m.timestamp) }, { k: 'tipo', t: 'Tipo' }, { k: 'loteId', t: 'Lote' }, { k: 'quantidade', t: 'Quantidade' },
+      { k: 'custoUnitario', t: 'Custo unitário (lote)' }, { k: 'custoTotal', t: 'Custo total' }, { k: 'cmpUnitario', t: 'CMP no momento' },
+      { k: 'origem', t: 'Origem' }, { k: 'origemId', t: 'Documento' }, { k: 'operador', t: 'Operador' }, { k: 'observacao', t: 'Obs.' } ] };
+    const c = r.conciliacao;
+    return { tipo: 'Ficha do produto', titulo: r.produtoNome, html: `
+      <div class="grid grid-cols-3 gap-2">
+        ${kv('Recebida', N(r.quantidadeRecebida))}${kv('Vendida (líq.)', N(r.quantidadeVendida))}${kv('Disponível', N(r.quantidadeDisponivel))}
+        ${kv('Perdida', N(r.quantidadePerdida), r.quantidadePerdida ? 'text-red-400' : '')}${kv('Devolvida (cliente)', N(r.quantidadeDevolvidaCliente))}${kv('Devolvida (fornecedor)', N(r.quantidadeDevolvidaFornecedor))}</div>
+      <div class="stat ${c.ok ? 'border-l-4 border-emerald-500' : 'border-l-4 border-red-500'} text-[10px] font-bold ${c.ok ? 'text-emerald-300' : 'text-red-300'}">
+        ${c.ok ? '✓ Conciliado' : '✗ Não concilia'}: recebida ${N(c.recebido)} − vendida − perdida − ajuste(−) − devolvida ao fornecedor = ${N(c.esperadoDisponivel)} esperado × ${N(c.disponivel)} nos lotes${c.ok ? '' : ' (diferença ' + N(c.diferenca) + ')'}</div>
+      <p class="sec">Resultado · FIFO × custo médio</p>
+      <div class="grid grid-cols-2 gap-2">
+        ${kv('Receita bruta', R$(r.receitaBruta))}${kv('Descontos rateados', '− ' + R$(r.descontos), 'text-amber-400')}
+        ${kv('Receita líquida', R$(r.receitaLiquida))}${kv('Margem FIFO / CMP', P(r.margemFIFO) + ' / ' + P(r.margemCMP))}
+        ${kv('CMV FIFO', R$(r.cmvFIFO))}${kv('CMV CMP', R$(r.cmvCMP))}
+        ${kv('Lucro bruto FIFO', R$(r.lucroFIFO), cor(r.lucroFIFO))}${kv('Lucro bruto CMP', R$(r.lucroCMP), cor(r.lucroCMP))}
+        ${kv('Diferença FIFO − CMP', R$(r.diferencaFIFOxCMP), cor(r.diferencaFIFOxCMP))}${kv('ROI (FIFO)', P(r.roi))}
+        ${kv('Valor do estoque (FIFO)', R$(r.valorEstoqueFIFO))}${kv('Valor do estoque (CMP ' + C6(r.cmpAtual) + ')', R$(r.valorEstoqueCMP))}
+        ${kv('Perdas (custo)', R$(r.custoPerdas), 'text-red-400')}${kv('Resultado após perdas e ajustes', R$(r.resultadoAposPerdas), cor(r.resultadoAposPerdas))}</div>
+      ${r.cmpReconstruido ? '<p class="text-[9px] text-purple-300 font-bold mt-1">CMP de vendas antigas foi reconstruído do histórico de lotes (não estava gravado na época).</p>' : ''}
+      ${r.saidasSemVenda ? `<p class="text-[9px] text-amber-300 font-bold mt-1">${N(r.saidasSemVenda)} un saíram dos lotes por vendas que não existem mais no cadastro de vendas.</p>` : ''}
+      <p class="sec">Lotes (${r.lotes.length})</p>
+      ${r.lotes.map(l => `<div class="row cursor-pointer" data-go="lote" data-id="${esc(l.id)}"><div><p class="text-[10px] font-black">${dia(l.dataCompra)} · #${esc(sh(l.id))}${l.tipoLote === 'AJUSTE_INVENTARIO' ? ' <span class="badge b-purple">ajuste</span>' : ''}</p><p class="text-[9px] text-slate-500 font-bold">${esc(l.fornecedorNome || 'sem fornecedor')} · ${N(l.quantidadeDisponivel)}/${N(l.quantidadeInicial)} · ${R$(l.custoUnitario)}/un${l.custoEstimado ? ' (custo estimado)' : ''}</p></div><span class="badge ${l.status === 'esgotado' ? 'b-slate' : 'b-green'}">${esc(l.status)}</span></div>`).join('')}
+      <p class="sec">Evolução do custo (entrada → custo do lote → CMP)</p>
+      ${r.evolucaoCustos.length ? r.evolucaoCustos.map(e => `<div class="row"><p class="text-[10px] font-black">${dt(e.data)} · ${e.tipo === 'ENTRADA_AJUSTE' ? 'ajuste' : 'compra'}</p><p class="text-[9px] text-slate-400 font-bold text-right">lote ${R$(e.custoUnitario)}/un<br>CMP → ${R$(e.cmpDepois)}</p></div>`).join('') : vazio('Sem entradas')}
+      <p class="sec">Vendas (${r.vendasDetalhe.length})</p>
+      ${r.vendasDetalhe.length ? r.vendasDetalhe.slice(0, 60).map(v => `<div class="row cursor-pointer" data-go="venda" data-id="${esc(v.vendaId)}"><div><p class="text-[10px] font-black">${dia(v.data)} ${esc(v.hora)} · #${esc(sh(v.vendaId))}</p><p class="text-[9px] text-slate-500 font-bold">${N(v.quantidade)} un · ${esc(v.operador || '')} · ${v.lotes.length} lote(s)</p></div><p class="text-[10px] font-black text-right ${cor(v.lucroFIFO)}">${R$(v.lucroFIFO)}<br><span class="text-purple-300">${R$(v.lucroCMP)}</span></p></div>`).join('') : vazio('Sem vendas custeadas')}
+      <p class="sec">Todas as movimentações (${r.movimentos.length})</p>
+      ${r.movimentos.slice(0, 120).map(movLinha).join('')}` };
+  }
+
+  function fichaVenda(id) {
+    const f = RS().getFichaVenda(id);
+    if (!f) return { tipo: 'Venda', titulo: 'Venda não encontrada', html: vazio('Venda não encontrada') };
+    const rows = [];
+    f.itens.forEach(i => { if (i.lotes.length) i.lotes.forEach(l => rows.push({ ...i, lote: l })); else rows.push({ ...i, lote: null }); });
+    exportacaoFicha = { nome: 'venda-' + sh(id), linhas: rows, colunas: [
+      { k: 'nome', t: 'Produto' }, { k: 'label', t: 'Unidade' }, { k: 'qtd', t: 'Qtd vendida' }, { k: 'qtdUn', t: 'Qtd em unidades' }, { k: 'precoUnitario', t: 'Preço unitário' },
+      { k: 'desconto', t: 'Desconto rateado' }, { k: 'receitaLiquida', t: 'Receita líquida' }, { k: 'lote', t: 'Lote de origem', f: r => r.lote?.loteId },
+      { k: 'lote', t: 'Fornecedor do lote', f: r => r.lote?.fornecedorNome }, { k: 'lote', t: 'Qtd do lote', f: r => r.lote?.quantidade },
+      { k: 'lote', t: 'Custo unit. do lote', f: r => r.lote?.custoUnitario }, { k: 'lote', t: 'Custo da parcela (FIFO)', f: r => r.lote?.custoTotal },
+      { k: 'cmpUnitario', t: 'CMP no momento' }, { k: 'cmvFIFO', t: 'CMV FIFO do item' }, { k: 'cmvCMP', t: 'CMV CMP do item' },
+      { k: 'lucroFIFO', t: 'Lucro FIFO do item' }, { k: 'lucroCMP', t: 'Lucro CMP do item' } ] };
+    const t = f.totais;
+    return { tipo: 'Ficha da venda', titulo: `${dia(f.data)} ${f.hora} · #${sh(f.vendaId)}`, html: `
+      <div class="flex gap-2 flex-wrap items-center">${badgeSit(f.situacao)}<span class="badge b-slate">${esc(f.status)}</span><span class="text-[10px] text-slate-400 font-bold">${esc(f.operador || '—')} · ${esc(f.formaPgto)}${f.origem ? ' · ' + esc(f.origem) : ''}</span></div>
+      <p class="text-[8px] text-slate-600 mono">código completo: ${esc(f.vendaId)}</p>
+      ${f.cancelada ? '<div class="stat border-l-4 border-red-500 text-[10px] font-bold text-red-300">Venda cancelada/rejeitada — fora dos totais. Os lotes foram estornados (se houve baixa).</div>' : ''}
+      ${f.situacao === 'pendente' ? '<div class="stat border-l-4 border-amber-500 text-[10px] font-bold text-amber-300">Há produto com lote cujo custeio não foi gravado. Reprocesse na aba Integridade.</div>' : ''}
+      <p class="sec">Itens</p>
+      ${f.itens.map(i => `<div class="stat !p-3 space-y-2">
+        <div class="flex justify-between gap-2"><p class="text-xs font-black">${go('produto', i.produtoId, esc(i.nome))} <span class="text-slate-500 font-bold text-[10px]">${N(i.qtd)} ${esc(i.label)}${i.label !== 'UNID' ? ' (' + N(i.qtdUn) + ' un)' : ''} × ${R$(i.precoUnitario)}</span></p>${badgeSit(i.situacao)}</div>
+        <div class="grid grid-cols-3 gap-2"><div><p class="k">Bruto</p><p class="v">${R$(i.bruto)}</p></div><div><p class="k">Desconto</p><p class="v text-amber-400">− ${R$(i.desconto)}</p></div><div><p class="k">Receita líq.</p><p class="v">${R$(i.receitaLiquida)}</p></div></div>
+        ${i.lotes.length ? i.lotes.map(l => `<div class="row"><p class="text-[10px] font-bold">Lote ${go('lote', l.loteId, '#' + esc(sh(l.loteId)))} · ${esc(l.fornecedorNome || 'sem fornecedor')}${l.tipoLote === 'AJUSTE_INVENTARIO' ? ' <span class="badge b-purple">ajuste</span>' : ''}<br><span class="text-slate-500">${dia(l.dataCompra)}</span></p><p class="text-[10px] font-black text-right">${N(l.quantidade)} un × ${R$(l.custoUnitario)}<br>${R$(l.custoTotal)}</p></div>`).join('')
+          : `<p class="text-[10px] text-slate-500 font-bold">${i.situacao === 'legado' ? 'Estoque legado: sem lote de origem nem custo histórico.' : i.situacao === 'cancelada' ? 'Sem consumo de lote (cancelada).' : 'Sem consumo de lote registrado.'}</p>`}
+        ${i.semLote > 0 && i.lotes.length ? `<p class="text-[10px] text-amber-300 font-bold">${N(i.semLote)} un sem lote de origem.</p>` : ''}
+        ${i.lotes.length ? `<div class="grid grid-cols-4 gap-2"><div><p class="k">CMV FIFO</p><p class="v">${R$(i.cmvFIFO)}</p></div><div><p class="k">CMP (${i.cmpReconstruido ? 'reconstr.' : 'na venda'})</p><p class="v text-purple-300">${R$(i.cmpUnitario)}</p></div><div><p class="k">Lucro FIFO</p><p class="v ${cor(i.lucroFIFO)}">${R$(i.lucroFIFO)}</p></div><div><p class="k">Lucro CMP</p><p class="v ${cor(i.lucroCMP)}">${R$(i.lucroCMP)}</p></div></div>` : ''}</div>`).join('')}
+      <p class="sec">Totais</p>
+      <div class="grid grid-cols-2 gap-2">
+        ${kv('Receita bruta', R$(t.receitaBruta))}${kv('Desconto', '− ' + R$(t.desconto), 'text-amber-400')}
+        ${kv('Receita líquida', R$(t.receitaLiquida))}${kv('Receita custeada', R$(t.receitaCusteada))}
+        ${kv('CMV FIFO', R$(t.cmvFIFO))}${kv('CMV CMP', R$(t.cmvCMP))}
+        ${kv('Lucro bruto FIFO', R$(t.lucroFIFO) + ' · ' + P(t.margemFIFO), cor(t.lucroFIFO))}${kv('Lucro bruto CMP', R$(t.lucroCMP) + ' · ' + P(t.margemCMP), cor(t.lucroCMP))}
+        ${kv('FIFO − CMP', R$(t.diferencaFIFOxCMP), cor(t.diferencaFIFOxCMP))}${kv('Total cobrado', t.total != null ? R$(t.total) : '—')}</div>
+      ${f.conferenciaTotal && Math.abs(f.conferenciaTotal.diferenca) > 0.009 ? `<p class="text-[10px] text-amber-300 font-bold mt-1">Atenção: total cobrado (${R$(f.conferenciaTotal.cobrado)}) difere de itens − desconto (${R$(f.conferenciaTotal.calculado)}).</p>` : ''}
+      ${f.estornos.length ? `<p class="sec">Estornos</p>` + f.estornos.map(e => `<div class="row"><p class="text-[10px] font-bold">${go('lote', e.loteId, '#' + esc(sh(e.loteId)))} · ${N(e.quantidade)} un${e.rollback ? ' (rollback)' : ''}</p><p class="text-[9px] text-slate-500 font-bold">${dt(e.timestamp)}</p></div>`).join('') : ''}` };
+  }
+
+  function fichaLote(id) {
+    const f = RS().getFichaLote(id);
+    if (!f) return { tipo: 'Lote', titulo: 'Lote não encontrado', html: vazio('Lote não encontrado') };
+    exportacaoFicha = { nome: 'lote-' + sh(id), linhas: f.movimentos, colunas: [
+      { k: 'timestamp', t: 'Data/hora', f: m => dt(m.timestamp) }, { k: 'tipo', t: 'Tipo' }, { k: 'quantidade', t: 'Quantidade' }, { k: 'saldoAnterior', t: 'Saldo anterior' },
+      { k: 'saldoPosterior', t: 'Saldo posterior' }, { k: 'custoUnitario', t: 'Custo unitário' }, { k: 'custoTotal', t: 'Custo total' }, { k: 'cmpUnitario', t: 'CMP no momento' },
+      { k: 'origem', t: 'Origem' }, { k: 'origemId', t: 'Documento' }, { k: 'operador', t: 'Operador' }, { k: 'observacao', t: 'Obs.' } ] };
+    const c = f.conciliacao;
+    return { tipo: 'Rastreabilidade do lote', titulo: `${f.produtoNome} · #${sh(f.loteId)}`, html: `
+      <p class="text-[10px] font-bold text-slate-400">${go('produto', f.produtoId, esc(f.produtoNome))} · ${dia(f.dataCompra)} · ${esc(f.fornecedorNome || 'sem fornecedor')} ${f.tipoLote === 'AJUSTE_INVENTARIO' ? '<span class="badge b-purple">ajuste de inventário · custo estimado</span>' : ''}</p>
+      <p class="text-[8px] text-slate-600 mono">código completo: ${esc(f.loteId)}${f.origemCompraId ? ' · compra ' + esc(f.origemCompraId) : ''}</p>
+      <div class="grid grid-cols-3 gap-2">
+        ${kv('Inicial', N(f.quantidadeInicial))}${kv('Consumida', N(f.quantidadeConsumida))}${kv('Restante', N(f.quantidadeRestante))}
+        ${kv('Custo unitário', R$(f.custoUnitario))}${kv('Valor total', R$(f.valorTotal))}${kv('Valor restante', R$(f.valorRestante))}
+        ${kv('Mercadoria', R$(f.custoMercadoria))}${kv('Frete', R$(f.frete))}${kv('Desc. / outras', '− ' + R$(f.desconto) + ' / ' + R$(f.outrasDespesas))}</div>
+      <div class="stat ${c.ok ? 'border-l-4 border-emerald-500' : 'border-l-4 border-red-500'} text-[10px] font-bold ${c.ok ? 'text-emerald-300' : 'text-red-300'}">
+        ${c.ok ? '✓ Saldo conciliado' : '✗ Saldo não concilia'}: inicial ${N(f.quantidadeInicial)} − vendas ${N(f.vendidoLiquido)} − perdas ${N(f.perdido)} − ajustes ${N(f.ajusteSaida)} − devoluções ${N(f.devolvidoFornecedor)} = ${N(c.esperadoRestante)} (lote tem ${N(c.restante)})</div>
+      <div class="grid grid-cols-3 gap-2">${kv('CMV do lote', R$(f.cmvLote))}${kv('Estornos', N(f.estornado))}${kv('Status', esc(f.status))}</div>
+      <p class="sec">Vendas relacionadas (${f.vendasRelacionadas.length})</p>
+      ${f.vendasRelacionadas.length ? f.vendasRelacionadas.slice(0, 80).map(v => `<div class="row cursor-pointer" data-go="venda" data-id="${esc(v.vendaId)}"><div><p class="text-[10px] font-black">${dia(v.data)} · #${esc(sh(v.vendaId))}${v.estornada ? ' <span class="badge b-red">estornada</span>' : ''}</p><p class="text-[9px] text-slate-500 font-bold">${esc(v.operador || '')} · ${esc(v.status)}</p></div><p class="text-[10px] font-black text-right">${N(v.quantidade)} un<br>${R$(v.custoTotal)}</p></div>`).join('') : vazio('Nenhuma venda consumiu este lote')}
+      ${f.perdas.length ? `<p class="sec">Perdas (${f.perdas.length})</p>` + f.perdas.map(movLinha).join('') : ''}
+      ${f.devolucoes.length ? `<p class="sec">Devoluções ao fornecedor (${f.devolucoes.length})</p>` + f.devolucoes.map(movLinha).join('') : ''}
+      ${f.ajustes.length ? `<p class="sec">Ajustes (${f.ajustes.length})</p>` + f.ajustes.map(movLinha).join('') : ''}
+      <p class="sec">Todas as movimentações (${f.movimentos.length})</p>
+      ${f.movimentos.map(movLinha).join('')}` };
+  }
+
+  function mostrarFicha() {
+    const topo = pilha[pilha.length - 1];
+    if (!topo) { UIService.closeModal('modalFicha'); return; }
+    let r;
+    try { r = ({ produto: fichaProduto, venda: fichaVenda, lote: fichaLote })[topo.t](topo.id); }
+    catch (e) { console.error(e); r = { tipo: 'Erro', titulo: '—', html: `<div class="stat text-red-400 text-xs font-bold">${esc(e.message)}</div>` }; }
+    $('fichaTipo').textContent = r.tipo; $('fichaTitulo').textContent = r.titulo; $('fichaCorpo').innerHTML = r.html;
+    $('btnVoltar').style.visibility = pilha.length > 1 ? 'visible' : 'hidden';
+    $('fichaCorpo').style.maxHeight = 'calc(94vh - 70px)'; $('fichaCorpo').scrollTop = 0;
+    UIService.openModal('modalFicha');
+  }
+  function abrirFicha(t, id) { if (!id) return; pilha.push({ t, id }); mostrarFicha(); }
+
+  // ── exportação ─────────────────────────────────────────────────
+  function baixarCSV(exp) {
+    if (!exp || !exp.linhas || !exp.linhas.length) { toast('Nada para exportar', 'A lista está vazia', 'warning'); return; }
+    const csv = RS().paraCSV(exp.linhas, exp.colunas);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `rastreabilidade-${exp.nome}-${Utils.todayISO()}.csv`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('Exportado', `${exp.linhas.length} linha(s) · ${a.download}`);
+  }
+
+  // ── login / eventos ────────────────────────────────────────────
+  async function doLogin() {
+    const pin = $('loginSenha').value.trim(); const err = $('lockError'); if (!pin) return;
+    const ok = await AuthService.login(pin);
+    if (!ok) { err.textContent = 'PIN incorreto.'; err.classList.remove('hidden'); $('loginSenha').value = ''; return; }
+    const role = AuthService.getRole();
+    if (!(AuthService.isAdmin() || role === 'gerente')) {
+      err.textContent = 'Acesso restrito a administrador/gerente (contém custo e lucro).'; err.classList.remove('hidden'); AuthService.logout(); return;
+    }
+    $('lock').classList.add('hidden'); $('app').classList.remove('hidden'); iniciar();
+  }
+
+  let _deb = null;
+  function iniciar() {
+    popularSelects(); renderAba();
+    EventBus.on('store:updated', () => { clearTimeout(_deb); _deb = setTimeout(() => { popularSelects(); if (!$('modalFicha').classList.contains('open')) renderAba(); }, 700); });
+    EventBus.on('rastreio:pendencia', () => { atualizarBadgeIntegridade(); if (aba === 'integridade') renderAba(); });
+  }
+
+  document.addEventListener('click', async (ev) => {
+    const alvo = ev.target.closest('[data-go],[data-act],[data-aba]'); if (!alvo) return;
+    if (alvo.dataset.aba) { trocarAba(alvo.dataset.aba); return; }
+    if (alvo.dataset.go) { ev.stopPropagation(); abrirFicha(alvo.dataset.go, alvo.dataset.id); return; }
+    const act = alvo.dataset.act;
+    if (act === 'login') return doLogin();
+    if (act === 'logout') { if (confirm('Encerrar sessão?')) { AuthService.logout(); location.reload(); } return; }
+    if (act === 'limpar') { ['fBusca', 'fProduto', 'fFornecedor', 'fDe', 'fAte', 'fLote', 'fVenda', 'fOperador'].forEach(i => { const e = $(i); if (e) e.value = ''; }); limites = { produtos: LIM, vendas: LIM, lotes: LIM }; return renderAba(); }
+    if (act === 'mais') { limites[alvo.dataset.abaLista] += LIM; return renderAba(); }
+    if (act === 'exportar') return baixarCSV(exportacaoAbaAtual);
+    if (act === 'exportarFicha') return baixarCSV(exportacaoFicha);
+    if (act === 'fechar') { pilha = []; return UIService.closeModal('modalFicha'); }
+    if (act === 'voltar') { pilha.pop(); return mostrarFicha(); }
+    if (act === 'dispensar') { ES()?.resolverPendenciaRastreio?.(alvo.dataset.id); return renderAba(); }
+    if (act === 'reprocessar') {
+      alvo.disabled = true;
+      try {
+        const r = await ES().reprocessarCusteioVenda(alvo.dataset.id);
+        r.pendencias.length ? toast('Ainda pendente', r.pendencias[0].erro, 'warning') : toast('Custeio reprocessado', `${r.resultados.length} produto(s) com lote de origem`);
+      } catch (e) { toast('Não foi possível reprocessar', e.message, 'error'); }
+      renderAba();
+    }
+  });
+  $('modalFicha').addEventListener('click', (e) => { if (e.target.id === 'modalFicha') { pilha = []; UIService.closeModal('modalFicha'); } });
+  $('loginSenha').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+  ['fBusca', 'fLote', 'fVenda', 'fOperador'].forEach(id => $(id).addEventListener('input', () => { clearTimeout(_deb); _deb = setTimeout(() => { limites = { produtos: LIM, vendas: LIM, lotes: LIM }; renderAba(); }, 300); }));
+  ['fProduto', 'fFornecedor', 'fDe', 'fAte'].forEach(id => $(id).addEventListener('change', () => { limites = { produtos: LIM, vendas: LIM, lotes: LIM }; renderAba(); }));
+
+  window.CH_RASTREABILIDADE = { renderAba, abrirFicha, trocarAba }; // facilita testes/diagnóstico
+})();
+</script>
+</body>
+</html>
