@@ -755,24 +755,105 @@
     }
   }
 
+  // ── Pendências de rastreabilidade ────────────────────────────────
+  // Falha no consumo/ajuste de lote NUNCA desfaz a venda (o PDV não pode travar),
+  // mas também não fica mais só num console.warn: vira pendência visível
+  // (alerta na UI + auditoria + lista local) e é recalculada, de forma durável e
+  // entre aparelhos, pela reconciliação (reconciliationService).
+  const _PEND_KEY = 'CH_PENDENCIAS_RASTREIO';
+
+  function getPendenciasRastreio() {
+    try { return JSON.parse(localStorage.getItem(_PEND_KEY) || '[]'); } catch (_) { return []; }
+  }
+
+  function _registrarPendenciaRastreio(p) {
+    const reg = { id: Utils.generateId(), criadoEm: Utils.nowISO(), operador: _usuario(), ...p };
+    try {
+      const lista = getPendenciasRastreio();
+      lista.unshift(reg);
+      localStorage.setItem(_PEND_KEY, JSON.stringify(lista.slice(0, 200)));
+    } catch (_) { /* storage cheio/indisponível: a reconciliação ainda detecta */ }
+    window.CH.AuditService?.registrar?.('RASTREIO_PENDENCIA', 'lotes', {
+      detalhe: `${p.tipo}: ${p.erro || ''} (${p.vendaId || p.produtoId || '-'})`,
+      referencia: p.vendaId || p.produtoId || null,
+    });
+    EventBus.emit('rastreio:pendencia', reg);
+    console.warn('[Estoque] Pendência de rastreabilidade:', reg);
+    return reg;
+  }
+
+  function resolverPendenciaRastreio(id) {
+    try {
+      localStorage.setItem(_PEND_KEY, JSON.stringify(getPendenciasRastreio().filter(x => x.id !== id)));
+    } catch (_) {}
+  }
+
   /**
    * Consome os lotes (FIFO) correspondentes a itens já baixados do estoque
-   * agregado. ADITIVO e não-bloqueante: se não houver lote (produto sem
-   * rastreabilidade de custo ainda) ou a consumo falhar por qualquer
-   * motivo, apenas loga um aviso — nunca desfaz nem impede a venda, que já
-   * teve seu estoque agregado baixado normalmente.
+   * agregado. NÃO-bloqueante para a venda: nunca desfaz nem impede a venda,
+   * que já teve seu estoque agregado baixado normalmente.
+   *
+   * Itens repetidos do mesmo produto (ex.: UNID + fardo na mesma venda) são
+   * SOMADOS num único consumo — a idempotência é por venda+produto, então
+   * consumir linha a linha ignoraria a segunda linha.
+   *
+   * Produto sem nenhum lote = estoque legado: esperado, não gera pendência.
+   * Qualquer outra falha gera pendência visível (ver acima).
    */
   async function _consumirLotesFIFO(itens, venda) {
-    if (!window.CH?.LoteService) return;
-    for (const it of itens) {
+    const out = { resultados: [], pendencias: [] };
+    if (!window.CH?.LoteService) return out;
+
+    const porProduto = new Map();
+    for (const it of itens) porProduto.set(it.produtoId, (porProduto.get(it.produtoId) || 0) + (it.qtdUn || 0));
+
+    for (const [produtoId, qtdUn] of porProduto) {
+      if (!(qtdUn > 0)) continue;
       try {
-        await window.CH.LoteService.consumirFIFO(it.produtoId, it.qtdUn, {
+        const r = await window.CH.LoteService.consumirFIFO(produtoId, qtdUn, {
           origem: 'venda', origemId: venda.id, operador: venda.operador || _usuario(),
         });
+        out.resultados.push({ produtoId, ...r });
       } catch (e) {
-        console.warn(`[Estoque] Consumo FIFO (rastreabilidade de custo) falhou para produto ${it.produtoId}:`, e.message);
+        if (!Store.getLotes().some(l => l.produtoId === produtoId)) {
+          console.info(`[Estoque] Produto ${produtoId} sem lotes (estoque legado) — sem custo rastreado nesta venda.`);
+          continue;
+        }
+        out.pendencias.push(_registrarPendenciaRastreio({
+          tipo: 'consumo_lote_venda', vendaId: venda.id, produtoId, quantidade: qtdUn, erro: e.message,
+        }));
       }
     }
+    return out;
+  }
+
+  /**
+   * Reprocessa o consumo de lote (custeio FIFO/CMP) de uma venda que ficou
+   * pendente. Idempotente: se a venda já tem consumo líquido, não consome de novo.
+   * Ação manual e auditada — consome os lotes disponíveis AGORA (ordem FIFO atual).
+   */
+  async function reprocessarCusteioVenda(vendaId) {
+    const venda = Store.getVendas().find(v => v.id === vendaId);
+    if (!venda) throw new Error(`Venda ${vendaId} não encontrada.`);
+    if (venda.status === 'cancelada' || venda.status === 'rejeitada') {
+      throw new Error('Venda cancelada/rejeitada não pode ser reprocessada.');
+    }
+    const itens = [];
+    for (const item of (venda.itens || [])) {
+      const prod = getProduto(item.prodId);
+      if (!prod || prod.controlaEstoque === false) continue;
+      const pack = prod.packs?.find(pk => pk.label === item.label || (pk.qtd + 'x') === item.label);
+      itens.push({ produtoId: item.prodId, qtdUn: item.label === 'UNID' ? item.qtd : item.qtd * (pack?.qtd || 1) });
+    }
+    const r = await _consumirLotesFIFO(itens, venda);
+    if (!r.pendencias.length) {
+      getPendenciasRastreio().filter(x => x.vendaId === vendaId).forEach(x => resolverPendenciaRastreio(x.id));
+    }
+    window.CH.AuditService?.registrar?.('RASTREIO_REPROCESSADO', 'lotes', {
+      detalhe: `Custeio da venda ${vendaId} reprocessado (${r.resultados.length} produto(s), ${r.pendencias.length} pendência(s))`,
+      referencia: vendaId,
+    });
+    return r;
   }
 
   /** Baixa local de todos os itens (fallback offline) */
@@ -813,9 +894,27 @@
 
   /** Registra avaria/perda */
   async function registrarAvaria(produtoId, quantidade, observacao = '') {
-    return _registrarMovimentacao({
+    const mov = await _registrarMovimentacao({
       produtoId, tipo: 'avaria', quantidade, origem: 'avaria', observacao,
     });
+    // A perda também sai dos lotes (FIFO, tipo PERDA) — nenhuma quantidade some sem
+    // movimentação identificada. Não-bloqueante: o estoque agregado já foi baixado.
+    try {
+      if (window.CH?.LoteService && mov) {
+        const r = await window.CH.LoteService.registrarPerda(produtoId, Math.abs(mov.quantidade), {
+          motivo: observacao, origemId: mov.id,
+        });
+        if (!r.legado && !r.jaProcessado && r.semLote > 1e-9) {
+          _registrarPendenciaRastreio({
+            tipo: 'perda_sem_lote_suficiente', produtoId, quantidade: r.semLote, movimentacaoId: mov.id,
+            erro: `Perda de ${Math.abs(mov.quantidade)} un: só ${r.consumido} un tinham lote de origem (${r.semLote} un sem lote).`,
+          });
+        }
+      }
+    } catch (e) {
+      _registrarPendenciaRastreio({ tipo: 'perda_lote', produtoId, quantidade: Math.abs(mov?.quantidade || quantidade), movimentacaoId: mov?.id, erro: e.message });
+    }
+    return mov;
   }
 
   /**
@@ -830,7 +929,7 @@
     const diff  = novaQuantidade - atual;
     if (diff === 0) return null;
 
-    return _registrarMovimentacao({
+    const mov = await _registrarMovimentacao({
       produtoId,
       tipo:        'ajuste',
       quantidade:  Math.abs(diff),
@@ -838,6 +937,24 @@
       observacao,
       _forceDelta: diff,
     });
+    // Ajuste negativo consome lotes (FIFO); positivo cria lote de ajuste ao CMP vigente
+    // (custo estimado, explicitamente marcado). Produto legado (sem lote): nada é inventado.
+    try {
+      if (window.CH?.LoteService && mov) {
+        const r = await window.CH.LoteService.registrarAjusteInventario(produtoId, diff, {
+          produtoNome: prod.nome, motivo: observacao, origemId: mov.id,
+        });
+        if (diff < 0 && !r.legado && !r.jaProcessado && r.semLote > 1e-9) {
+          _registrarPendenciaRastreio({
+            tipo: 'ajuste_sem_lote_suficiente', produtoId, quantidade: r.semLote, movimentacaoId: mov.id,
+            erro: `Ajuste de ${diff} un: só ${r.consumido} un tinham lote de origem (${r.semLote} un sem lote).`,
+          });
+        }
+      }
+    } catch (e) {
+      _registrarPendenciaRastreio({ tipo: 'ajuste_lote', produtoId, quantidade: Math.abs(diff), movimentacaoId: mov?.id, erro: e.message });
+    }
+    return mov;
   }
 
   /** Cancelamento de venda — estorna o estoque */
@@ -1101,6 +1218,11 @@
     // Reconciliação e auditoria de estoque
     reconciliarEstoque,
     getFalhasEstoque,
+
+    // Rastreabilidade de custo (lotes FIFO + CMP)
+    reprocessarCusteioVenda,
+    getPendenciasRastreio,
+    resolverPendenciaRastreio,
   };
 
   console.info('%c EstoqueService ✓  (Transactions + Movimentações + Reserva de Estoque)', 'color:#10b981');

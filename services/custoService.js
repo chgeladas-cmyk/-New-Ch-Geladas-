@@ -139,10 +139,95 @@
   }
 
   window.CH = window.CH || {};
+
+  // ══════════════════════════════════════════════════════════════════
+  //  RATEIO DE DESCONTO (venda) — funções puras
+  // ══════════════════════════════════════════════════════════════════
+
+  /**
+   * Rateia o desconto global de uma venda entre os itens, proporcional ao
+   * valor bruto de cada um, EXATO em centavos (método do maior resto):
+   * a soma dos descontos rateados é sempre igual ao desconto da venda
+   * (limitado ao valor bruto total). Nunca cria nem perde centavo.
+   *
+   * @param {number[]} valoresBrutos  ex.: [preco*qtd de cada item]
+   * @param {number}   descontoTotal  desconto da venda inteira, em R$
+   * @returns {number[]} desconto de cada item, em R$ (mesma ordem da entrada)
+   */
+  function ratearDesconto(valoresBrutos, descontoTotal) {
+    const brutos = (valoresBrutos || []).map(v => Math.round((Number(v) || 0) * 100));
+    const totalBruto = brutos.reduce((a, b) => a + b, 0);
+    let descCent = Math.round((Number(descontoTotal) || 0) * 100);
+    if (descCent <= 0 || totalBruto <= 0) return brutos.map(() => 0);
+    if (descCent > totalBruto) descCent = totalBruto;
+
+    const quotas = brutos.map(b => (b * descCent) / totalBruto);
+    const base   = quotas.map(q => Math.floor(q + 1e-9));
+    let resto    = descCent - base.reduce((a, b) => a + b, 0);
+    const ordem  = quotas
+      .map((q, i) => ({ i, frac: q - Math.floor(q + 1e-9) }))
+      .sort((a, b) => b.frac - a.frac || a.i - b.i);
+    for (let k = 0; k < ordem.length && resto > 0; k++, resto--) {
+      if (base[ordem[k].i] < brutos[ordem[k].i]) base[ordem[k].i] += 1;
+    }
+    return base.map(c => c / 100);
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  //  CUSTO MÉDIO PONDERADO MÓVEL (CMP) — funções puras
+  //  Estado: { quantidade, cmp, ultimoCmp }
+  //   • venda / perda / ajuste negativo NÃO alteram o CMP unitário
+  //   • nova entrada recalcula: (q_ant×cmp_ant + q_rec×custo) / q_total
+  //   • estoque zerado ENCERRA a base de custo (cmp volta a 0; o último
+  //     valor fica em `ultimoCmp` só como referência, nunca como base)
+  //   • devolução ao fornecedor sai pelo custo do lote devolvido (altera o CMP)
+  // ══════════════════════════════════════════════════════════════════
+
+  const EPS_CMP = 1e-9;
+
+  function novoEstadoCMP() { return { quantidade: 0, cmp: 0, ultimoCmp: 0 }; }
+
+  function aplicarEntradaCMP(estado, quantidade, custoUnitario) {
+    const q0 = Math.max(0, estado.quantidade || 0);
+    const q  = Number(quantidade) || 0;
+    const c  = Number(custoUnitario) || 0;
+    if (q <= 0) return { ...estado };
+    const total = q0 + q;
+    const cmp = q0 <= EPS_CMP ? arredondar(c, PRECISAO_UNITARIA)
+                              : arredondar((q0 * (estado.cmp || 0) + q * c) / total, PRECISAO_UNITARIA);
+    return { quantidade: total, cmp, ultimoCmp: cmp };
+  }
+
+  /** Saída ao CMP vigente (venda, perda, ajuste negativo): o CMP unitário não muda. */
+  function aplicarSaidaCMP(estado, quantidade) {
+    const q0 = Math.max(0, estado.quantidade || 0);
+    const q  = Math.max(0, q0 - (Number(quantidade) || 0));
+    if (q <= EPS_CMP) return { quantidade: 0, cmp: 0, ultimoCmp: estado.cmp || estado.ultimoCmp || 0 };
+    return { quantidade: q, cmp: estado.cmp, ultimoCmp: estado.ultimoCmp };
+  }
+
+  /** Saída pelo custo do lote (devolução ao fornecedor): remove valor = qtd × custo do lote. */
+  function aplicarSaidaPorCustoCMP(estado, quantidade, custoUnitario) {
+    const q0  = Math.max(0, estado.quantidade || 0);
+    const qs  = Number(quantidade) || 0;
+    const q   = Math.max(0, q0 - qs);
+    if (q <= EPS_CMP) return { quantidade: 0, cmp: 0, ultimoCmp: estado.cmp || estado.ultimoCmp || 0 };
+    const valor = q0 * (estado.cmp || 0) - qs * (Number(custoUnitario) || 0);
+    const cmp = arredondar(Math.max(0, valor) / q, PRECISAO_UNITARIA);
+    return { quantidade: q, cmp, ultimoCmp: cmp };
+  }
+
+  /** CMV pelo CMP = quantidade × CMP vigente no momento da venda (arredonda só o total). */
+  function calcularCMVporCMP(quantidade, cmpUnitario) {
+    return paraCentavos((Number(quantidade) || 0) * (Number(cmpUnitario) || 0));
+  }
+
   window.CH.CustoService = {
     arredondar, paraCentavos, custoUnitarioPreciso,
     calcularCustoReal, calcularCMV, calcularMargem, calcularROI,
     unidadesCompativeis, converterQuantidade,
+    ratearDesconto,
+    novoEstadoCMP, aplicarEntradaCMP, aplicarSaidaCMP, aplicarSaidaPorCustoCMP, calcularCMVporCMP,
   };
   console.info('%c custoService ✓', 'color:#64748b');
 })();
