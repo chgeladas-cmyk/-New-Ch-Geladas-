@@ -716,7 +716,7 @@ function _calcSaldoMes(mes){
     else { ppos+=p; pneg+=n; nPend++; }
   });
   const fCfg=(Store.getConfig()||{}).jornadaFaltas||{}, jlen=J.fim-J.ini;
-  (J.modo==='hora'?[]:_diasSemRegistro(regs,mes,J.dias).filter(d=>!_ehFolga(vars,d))).forEach(dia=>{ const a=_fFind(fCfg,vars,dia); if(!a){ pneg+=jlen; nPend++; } else if(a.s==='falta'){ neg+=jlen; } });
+  (J.modo==='hora'?[]:_diasSemRegistro(regs,mes,J.dias).filter(d=>!_ehFolga(vars,d)&&!_excluido(vars,d))).forEach(dia=>{ const a=_fFind(fCfg,vars,dia); if(!a){ pneg+=jlen; nPend++; } else if(a.s==='falta'){ neg+=jlen; } });
   return {pos,neg,ppos,pneg,nPend,nDias};
 }
 function _renderSaldoAtual(){
@@ -1367,7 +1367,7 @@ function renderHistoricoMensal(){
     const ativoCad=!_usuariosAtivos().length||_usuariosAtivos().some(u=>_norm(u.nome)===_norm(nome));
     const fCfg=(Store.getConfig()||{}).jornadaFaltas||{}, jlen=J.fim-J.ini;
     const faltaIt=[], faltaLote=[];
-    if(ativoCad&&J.modo!=='hora') _diasSemRegistro(regs,_histMes,J.dias).filter(d=>!_ehFolga(vars,d)).forEach(dia=>{
+    if(ativoCad&&J.modo!=='hora') _diasSemRegistro(regs,_histMes,J.dias).filter(d=>!_ehFolga(vars,d)&&!_excluido(vars,d)).forEach(dia=>{
       const dd=new Date(dia+'T12:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'});
       const a=_fFind(fCfg,vars,dia), fi=_hfList.push([nome,dia])-1;
       let txt='—', cls='text-slate-500', acao='';
@@ -1487,10 +1487,11 @@ function renderHistoricoMensal(){
       <input type="month" value="${_histMes}" onchange="setHistMes(this.value)" class="inp" style="max-width:11rem" aria-label="Mês" title="Crédito/débito só vale após validação do ADM">
       ${adm?'<span class="flex-1"></span><button onclick="abrirReparo(-1)" class="px-2 py-1.5 rounded-lg bg-blue-600/25 text-blue-300 text-[9px] font-black uppercase whitespace-nowrap">+ Incluir</button>'+menuAdm:'<p class="text-[9px] text-slate-500 font-bold flex-1">Só vale após validação do ADM</p>'}
     </div>`
-    +(adm?`<div class="grid grid-cols-3 gap-2 mb-2">
+    +(adm?`<div class="grid grid-cols-2 gap-2 mb-2">
       <button onclick="abrirFolga()" class="py-2 rounded-xl bg-blue-600/20 text-blue-300 text-[9px] font-black uppercase">🌴 Folga</button>
       <button onclick="abrirCarga()" class="py-2 rounded-xl bg-slate-700/40 text-slate-200 text-[9px] font-black uppercase">🕘 Carga horária</button>
       <button onclick="abrirPdf()" class="py-2 rounded-xl bg-red-600/20 text-red-300 text-[9px] font-black uppercase">📄 PDF</button>
+      <button onclick="abrirExcluir()" class="py-2 rounded-xl bg-red-900/40 text-red-400 text-[9px] font-black uppercase">🗑 Excluir histórico</button>
     </div>`:'')
     +(cardsOrd.join('')||`<div class="flex flex-col items-center justify-center py-16 opacity-30"><i class="fas fa-clock text-5xl text-slate-600 mb-4"></i><p class="text-[10px] font-black">Sem registos neste mês${adm?'':' para '+_escS(AuthService.getNome())}</p></div>`);
   renderSolicBox();
@@ -1609,7 +1610,7 @@ function _linhasMes(nome,mes){
     linhas[dia]=[d.pares.join('\n'),_hm(d.min),saldo,sit||'OK'];
   });
   _folgasDoMes(mes).filter(f=>_norm(f.nome)===k&&!linhas[f.dia]).forEach(f=>{ t.folgas++; linhas[f.dia]=['-','-','-','Folga'+(f.obs?' · '+f.obs:'')]; });
-  if(!hor) _diasSemRegistro(regs,mes,J.dias).filter(d=>!_ehFolga(vars,d)).forEach(dia=>{
+  if(!hor) _diasSemRegistro(regs,mes,J.dias).filter(d=>!_ehFolga(vars,d)&&!_excluido(vars,d)).forEach(dia=>{
     const a=_fFind(cfg.jornadaFaltas||{},vars,dia), jlen=J.fim-J.ini;
     if(!a) t.pend++; else if(a.s==='falta'){ t.faltas++; t.neg+=jlen; }
     linhas[dia]=['-','-',a&&a.s==='falta'?'-'+_hm(jlen):'-',!a?'Sem registro (pendente)':(a.s==='falta'?'Falta':'Abonado')];
@@ -1649,6 +1650,63 @@ async function gerarPdf(){
     doc.save('ponto_'+(sel?_norm(sel).replace(/\W+/g,'-'):'equipe')+'_'+de+(ate!==de?'_a_'+ate:'')+'.pdf');
   }catch(e){ UIService.showToast('Não foi possível gerar o PDF',e.message||'','error'); }
   finally{ btn.disabled=false; btn.textContent='Baixar PDF'; }
+}
+
+/* ── Excluir histórico (só ADM) ──
+   Apaga batidas e solicitações de um período. Caixa, sangria e retirada ficam.
+   config.jornadaExclusoes guarda quem apagou e impede que os dias virem falta. */
+const _excluido=(vars,dia)=>((Store.getConfig()||{}).jornadaExclusoes||[]).some(x=>dia>=x.de&&dia<=x.ate&&vars.some(v=>_norm(v)===x.k));
+function _alvosExclusao(nome,de,ate){
+  const k=_norm(nome), no=d=>d>=de&&d<=ate;
+  const meus=Store.getPonto().filter(p=>_norm(p.nome)===k);
+  const regs=meus.filter(p=>p.tipo==='ENTRADA'||p.tipo==='SAÍDA').sort((a,b)=>String(a.criadoEm||'').localeCompare(String(b.criadoEm||'')));
+  const out=meus.filter(p=>p.tipo==='SOLICITACAO'&&no(p.dia||p.dataCurta||''));
+  let dia=null; // turno que vira a meia-noite: a saída acompanha o dia da entrada
+  regs.forEach(p=>{
+    if(p.tipo==='ENTRADA'){ dia=p.dataCurta; if(no(dia)) out.push(p); }
+    else { const d=(!p.cancelado&&dia)?dia:p.dataCurta; if(no(d)) out.push(p); if(!p.cancelado) dia=null; }
+  });
+  return out;
+}
+function abrirExcluir(){
+  if(!AuthService.isAdmin()) return;
+  const mes=_histMes||Utils.todayISO().slice(0,7), [a,m]=mes.split('-').map(Number);
+  const nomes=[...new Set([..._nomesEquipe(),...Store.getPonto().filter(p=>p.tipo==='ENTRADA'||p.tipo==='SAÍDA').map(p=>p.nome).filter(Boolean)])].sort((x,y)=>x.localeCompare(y,'pt-BR'));
+  _overlay('excOv',`<p class="text-[12px] font-black text-red-400 mb-3">🗑 Excluir histórico de ponto</p>
+    <label class="text-[9px] text-slate-400 font-bold">Colaborador</label><select id="ex-nome" class="inp" onchange="_previaExclusao()"><option value="">Selecione…</option>${_optNomes(nomes)}</select>
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">De</label><input id="ex-de" type="date" class="inp" value="${mes}-01" onchange="_previaExclusao()">
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Até</label><input id="ex-ate" type="date" class="inp" value="${mes}-${new Date(a,m,0).getDate()}" onchange="_previaExclusao()">
+    <p id="ex-previa" class="text-[10px] text-amber-400 font-bold mt-2"></p>
+    <div class="flex gap-2 mt-3"><button onclick="document.getElementById('excOv').remove()" class="${_btnCls} bg-slate-800 text-slate-300">Cancelar</button>
+    <button onclick="confirmarExclusao()" class="${_btnCls} bg-red-600/30 text-red-300">Excluir</button></div>`);
+}
+function _previaExclusao(){
+  const nome=document.getElementById('ex-nome').value, de=document.getElementById('ex-de').value, ate=document.getElementById('ex-ate').value;
+  document.getElementById('ex-previa').textContent=(nome&&de&&ate&&de<=ate)?_alvosExclusao(nome,de,ate).length+' registro(s) serão excluídos':'';
+}
+function confirmarExclusao(){
+  if(!AuthService.isAdmin()) return;
+  const nome=document.getElementById('ex-nome').value, de=document.getElementById('ex-de').value, ate=document.getElementById('ex-ate').value;
+  if(!nome||!de||!ate||de>ate){ UIService.showToast('Informe colaborador e período','','error'); return; }
+  const fechado=Object.keys(_fechamentos()).find(m=>m>=de.slice(0,7)&&m<=ate.slice(0,7));
+  if(fechado){ UIService.showToast('Mês '+fechado+' está fechado','Reabra o mês para excluir','error'); return; }
+  const alvos=_alvosExclusao(nome,de,ate);
+  if(!alvos.length){ UIService.showToast('Nenhum registro no período','','warning'); return; }
+  const br=d=>d.split('-').reverse().join('/');
+  if(prompt('Excluir '+alvos.length+' registro(s) de '+nome+', de '+br(de)+' a '+br(ate)+'?\nUm backup será baixado antes.\n\nDigite EXCLUIR para confirmar:')?.trim().toUpperCase()!=='EXCLUIR') return;
+  try{ Utils.downloadBlob(JSON.stringify(alvos,null,2),'application/json',`backup_ponto_${_norm(nome).replace(/\W+/g,'-')}_${de}_a_${ate}.json`); }
+  catch(e){ UIService.showToast('Backup falhou','Nada foi excluído','error'); return; }
+  const ids=alvos.map(p=>p.id), set=new Set(ids), k=_norm(nome);
+  Store.mutatePonto(arr=>{ for(let i=arr.length-1;i>=0;i--) if(set.has(arr[i].id)) arr.splice(i,1); });
+  // lotes menores que o limite de 500 gravações do Firestore
+  if(window.CH?.SyncQueue) for(let i=0;i<ids.length;i+=400) window.CH.SyncQueue.enqueue('deletar','ponto',ids.slice(i,i+400));
+  Store.mutateConfig(c=>{
+    c.jornadaExclusoes=(c.jornadaExclusoes||[]).concat({k,nome,de,ate,qtd:ids.length,por:AuthService.getNome(),em:new Date().toISOString()});
+    ['jornadaValid','jornadaFaltas','jornadaFolgas'].forEach(f=>{ const m=c[f]; if(!m) return; Object.keys(m).forEach(x=>{ const [nm,d]=x.split('|'); if(_norm(nm)===k&&d>=de&&d<=ate) delete m[x]; }); });
+  });
+  document.getElementById('excOv')?.remove();
+  UIService.showToast('Histórico excluído',ids.length+' registro(s)','success');
+  atualizarKpis(); renderLista(); _atualizarData(); renderColabsHoje();
 }
 
 function renderPorColaborador() {

@@ -1,7 +1,7 @@
 // FIX [ALTO]: Service Worker restaurado com cache offline.
 // Estava desativado ("temporariamente para testes") — PWA sem cache = quebrado offline.
 
-const CACHE_NAME = 'ch-geladas-v89'; // Vendas: aba Por Item no relatório
+const CACHE_NAME = 'ch-geladas-v90'; // Ponto: excluir histórico por colaborador e período
 
 const ASSETS_STATIC = [
   './',
