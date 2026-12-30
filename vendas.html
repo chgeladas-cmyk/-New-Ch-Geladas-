@@ -429,7 +429,15 @@ body.is-admin .adm-flex{display:flex!important;}
         <button onclick="UIService.closeModal('modalRelatorio')" class="w-8 h-8 rounded-lg bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"><i class="fas fa-times text-xs"></i></button>
       </div>
     </div>
-    <div class="overflow-y-auto scroll" style="max-height:76vh;">
+    <div class="flex gap-2 px-5 py-3 border-b border-white/5">
+      <button id="relTabResumo" onclick="relAba('resumo')" class="flex-1 py-2 rounded-xl text-[10px] font-black uppercase">Resumo</button>
+      <button id="relTabItens" onclick="relAba('itens')" class="flex-1 py-2 rounded-xl text-[10px] font-black uppercase">Por Item</button>
+    </div>
+    <div id="relAbaItens" class="hidden overflow-y-auto scroll p-5" style="max-height:66vh;">
+      <input type="date" id="relItemDia" onchange="renderItens()" aria-label="Dia do relatório" class="w-full bg-slate-950 border-2 border-slate-800 rounded-xl p-3 text-white text-sm mb-3">
+      <div id="relItemConteudo"></div>
+    </div>
+    <div id="relAbaResumo" class="overflow-y-auto scroll" style="max-height:66vh;">
       <div class="grid grid-cols-2 gap-3 p-5 border-b border-white/5">
         <div class="bg-slate-900/60 border border-white/5 rounded-2xl p-4 text-center">
           <p class="text-[8px] text-slate-500 font-black uppercase tracking-widest mb-1">Faturamento</p>
@@ -1467,6 +1475,94 @@ function _calcFaturamentoHoje(vendas) {
   return { fatur, lucro };
 }
 
+/* ══ RELATÓRIO POR ITEM (contagem do dia) ══ */
+let _relAba='resumo';
+const _escItem=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function relAba(aba){
+  _relAba=aba;
+  document.getElementById('relAbaResumo').classList.toggle('hidden',aba!=='resumo');
+  document.getElementById('relAbaItens').classList.toggle('hidden',aba!=='itens');
+  const base='flex-1 py-2 rounded-xl text-[10px] font-black uppercase ';
+  document.getElementById('relTabResumo').className=base+(aba==='resumo'?'bg-blue-600/30 text-blue-300':'bg-slate-900 text-slate-500');
+  document.getElementById('relTabItens').className=base+(aba==='itens'?'bg-blue-600/30 text-blue-300':'bg-slate-900 text-slate-500');
+  _setText('relData',aba==='itens'?'Contagem por item':`Hoje — ${Utils.today()}`);
+  if(aba==='itens') renderItens();
+}
+// Unidades que um item consome: fardo conta pelas unidades que tem dentro
+function _unidadesItem(it,prod){
+  const qtd=Number(it.qtd)||0, label=it.label||'UNID';
+  if(label==='UNID') return {un:qtd,fator:1};
+  const pack=(prod?.packs||[]).find(pk=>pk.label===label||(pk.qtd+'x')===label);
+  const fator=Number(pack?.qtd)||parseInt((/(\d+)\s*x|x\s*(\d+)/i.exec(label)||[]).slice(1).find(Boolean),10)||0;
+  return {un:qtd*(fator||1),fator};
+}
+function _calcItensDia(dia){
+  const estoque=Store.getEstoque(), mapa={};
+  const r={dia,itens:[],unidades:0,valor:0,fiado:0,desconto:0,manual:0,pendUn:0,semFator:false};
+  Store.getVendas().filter(v=>v.dataCurta===dia&&!v._cambio&&!['cancelada','rejeitada'].includes(v.status)).forEach(v=>{
+    const ok=['concluida','validada'].includes(v.status);
+    if(ok) r.desconto+=Number(v.desconto)||0;
+    (v.itens||[]).forEach(it=>{
+      if(it.status==='cancelado') return;
+      const valor=(Number(it.preco)||0)*(Number(it.qtd)||0);
+      // venda avulsa e fiado digitado à mão não têm produto: entram só em valor
+      if(v._avulsa||it.prodId==='avulso'||it.prodId==='_fiado_manual'){ if(ok) r.manual+=valor; return; }
+      const prod=estoque.find(p=>p.id===it.prodId);
+      const {un,fator}=_unidadesItem(it,prod);
+      if(!ok){ r.pendUn+=un; return; }
+      const m=mapa[it.prodId||it.nome]=mapa[it.prodId||it.nome]||{nome:prod?.nome||it.nome,un:0,avulsas:0,fardos:{},valor:0,fiado:0};
+      m.un+=un; m.valor+=valor;
+      if(!it.label||it.label==='UNID') m.avulsas+=Number(it.qtd)||0;
+      else m.fardos[it.label]=(m.fardos[it.label]||0)+(Number(it.qtd)||0);
+      if(!fator) r.semFator=true;
+      if(v._fiado){ m.fiado+=un; r.fiado+=valor; }
+    });
+  });
+  r.itens=Object.values(mapa).sort((a,b)=>b.un-a.un||a.nome.localeCompare(b.nome,'pt-BR'));
+  r.itens.forEach(m=>{ r.unidades+=m.un; r.valor+=m.valor; });
+  return r;
+}
+const _detalheItem=m=>{
+  const f=Object.entries(m.fardos).map(([l,q])=>`${q} × ${l}`);
+  return [f.length?[m.avulsas?m.avulsas+' avulsas':'',...f].filter(Boolean).join(' + '):'', m.fiado?m.fiado+' un no fiado':''].filter(Boolean).join(' · ');
+};
+function _diaItens(){ return document.getElementById('relItemDia')?.value||Utils.todayISO(); }
+function renderItens(){
+  const inp=document.getElementById('relItemDia'); if(!inp.value) inp.value=Utils.todayISO();
+  const r=_calcItensDia(inp.value), fmt=Utils.formatCurrency;
+  // o aparelho carrega só as 1000 vendas mais recentes: dias antigos podem vir incompletos
+  const todas=Store.getVendas();
+  const maisAntiga=todas.reduce((m,v)=>v.dataCurta&&(!m||v.dataCurta<m)?v.dataCurta:m,'');
+  const corte=todas.length>=950&&maisAntiga&&r.dia<=maisAntiga;
+  const linha=(a,b,c='text-white')=>`<div class="flex justify-between text-[10px] font-bold py-0.5"><span class="text-slate-400">${a}</span><span class="${c}">${b}</span></div>`;
+  document.getElementById('relItemConteudo').innerHTML=
+    (corte?'<p class="text-[10px] text-amber-400 font-bold mb-2">⚠ Data antiga: o aparelho não tem todas as vendas desse dia. O total pode estar incompleto.</p>':'')
+    +(r.itens.map(m=>`<div class="flex items-center justify-between gap-3 bg-slate-900/60 border border-white/5 rounded-xl px-3 py-2 mb-2">
+        <div class="min-w-0"><p class="text-[12px] font-black text-white">${_escItem(m.nome)}</p>
+          <p class="text-[9px] text-slate-500 font-bold">${_escItem(_detalheItem(m))}</p></div>
+        <div class="text-right flex-shrink-0"><p class="text-lg font-black text-blue-400">${m.un} un</p><p class="text-[10px] font-bold text-slate-300">${fmt(m.valor)}</p></div>
+      </div>`).join('')||'<p class="text-[10px] text-slate-500 font-bold text-center py-4">Nenhum item vendido neste dia</p>')
+    +`<div class="border-t border-white/10 pt-2 mt-2">`
+    +linha('Total de unidades',r.unidades+' un')+linha('Valor dos itens',fmt(r.valor))
+    +(r.fiado?linha('Dos quais no fiado',fmt(r.fiado),'text-red-400'):'')
+    +(r.desconto?linha('Descontos (não rateados por item)','- '+fmt(r.desconto),'text-amber-400'):'')
+    +(r.manual?linha('Lançamentos sem produto',fmt(r.manual)):'')
+    +(r.pendUn?linha('Aguardando aprovação (fora da conta)',r.pendUn+' un','text-amber-400'):'')
+    +(r.semFator?'<p class="text-[9px] text-amber-400 font-bold">⚠ Há fardo sem quantidade cadastrada, contado como 1 un.</p>':'')
+    +`</div>`;
+}
+function _gerarTextoItens(){
+  const r=_calcItensDia(_diaItens()), fmt=Utils.formatCurrency;
+  let t=`${Store.getConfig()?.nome||'CH Geladas'} — VENDAS POR ITEM\n${r.dia.split('-').reverse().join('/')}\n${'─'.repeat(28)}\n`;
+  r.itens.forEach(m=>{ const d=_detalheItem(m); t+=`${m.nome}: ${m.un} un — ${fmt(m.valor)}${d?`\n  (${d})`:''}\n`; });
+  t+=`${'─'.repeat(28)}\nTOTAL: ${r.unidades} un — ${fmt(r.valor)}\n`;
+  if(r.fiado) t+=`Dos quais no fiado: ${fmt(r.fiado)}\n`;
+  if(r.desconto) t+=`Descontos: - ${fmt(r.desconto)}\n`;
+  if(r.manual) t+=`Lançamentos sem produto: ${fmt(r.manual)}\n`;
+  if(r.pendUn) t+=`Aguardando aprovação (fora da conta): ${r.pendUn} un\n`;
+  return t;
+}
+
 function abrirRelatorio() {
   // FIX (jul/2026): totais financeiros usam só concluida/validada (mesmo
   // critério do relatório de texto/vendasService); vendas pendentes,
@@ -1548,6 +1644,7 @@ function abrirRelatorio() {
       </div>
     </div>`;
   }).join('')||'<p class="text-[9px] text-slate-600 text-center py-4 font-bold">Sem vendas hoje</p>';
+  relAba(_relAba);
   UIService.openModal('modalRelatorio');
 }
 
@@ -1647,14 +1744,15 @@ function _gerarTextoRelatorio() {
 }
 
 function copiarRelatorio() {
-  Utils.copyToClipboard(_gerarTextoRelatorio()).then(()=>UIService.showToast('Relatório copiado!','','success'));
+  Utils.copyToClipboard(_relAba==='itens'?_gerarTextoItens():_gerarTextoRelatorio()).then(()=>UIService.showToast('Relatório copiado!','','success'));
 }
 function baixarRelatorio() {
-  Utils.downloadBlob(_gerarTextoRelatorio(),'text/plain;charset=utf-8;',`relatorio_${Utils.todayISO()}.txt`);
+  const itens=_relAba==='itens';
+  Utils.downloadBlob(itens?_gerarTextoItens():_gerarTextoRelatorio(),'text/plain;charset=utf-8;',itens?`itens_${_diaItens()}.txt`:`relatorio_${Utils.todayISO()}.txt`);
   UIService.showToast('Relatório salvo!','','success');
 }
 async function enviarRelatorioTelegram() {
-  const ok = await TelegramService.enviar('📊 <b>RELATÓRIO DO DIA — CH Geladas</b>\n' + _gerarTextoRelatorio().replace(/═|─/g,'─').substring(0,3000));
+  const ok = await TelegramService.enviar(_relAba==='itens'?_escItem(_gerarTextoItens()).substring(0,3500):'📊 <b>RELATÓRIO DO DIA — CH Geladas</b>\n' + _gerarTextoRelatorio().replace(/═|─/g,'─').substring(0,3000));
   UIService.showToast(ok?'Enviado ao Telegram!':'Falha no envio',ok?'':'Configure o Telegram em Configurações',ok?'success':'error');
 }
 

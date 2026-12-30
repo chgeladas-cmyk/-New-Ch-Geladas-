@@ -454,14 +454,10 @@ function logout(){ if(!confirm('Encerrar sessão?')) return; AuthService.logout(
 let _tabAtual = 'hoje';
 
 /* ── Identidade / escopo do usuário ──────────────────────────────
-   _restrito(): perfil sem acesso completo ao módulo ponto (colaborador,
-   operador, entregador…) — vê e solicita correção SÓ do próprio ponto.
-   Admin e perfis com acesso completo (gerente) continuam vendo tudo. */
+   _restrito(): todo perfil que não é ADM (inclusive gerente) vê e solicita
+   correção SÓ do próprio ponto. */
 const _norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
-const _restrito=()=>{
-  if(AuthService.isAdmin()) return false;
-  return !window.CH?.PermissoesService?.temAcessoCompleto?.(AuthService.getRole(),'ponto');
-};
+const _restrito=()=>!AuthService.isAdmin();
 const _meuNorm=()=>_norm(AuthService.getNome());
 // Nome canônico = exatamente como está no cadastro de Usuários (ex.: "Ester", nunca "ester")
 function _usuariosAtivos(){ try{ return (window.CH?.UserService?.getUsuarios?.({apenasAtivos:true})||[]).filter(u=>u&&u.nome); }catch(_){ return []; } }
@@ -490,7 +486,7 @@ function _marcarAnterior(p){
 const _ehMeu=p=>{
   const me=_meuNorm(); if(!me||!p) return false;
   if(_norm(p.nome)===me) return true;
-  return _norm(p.criadoPor)===me && !p.editadoEm;
+  return _norm(p.criadoPor)===me && !p.editadoEm && !_usuariosAtivos().some(u=>_norm(u.nome)===_norm(p.nome));
 };
 // Registros que o usuário logado pode enxergar
 function _pontosDoUsuario(){
@@ -541,7 +537,7 @@ function init() {
     _sincronizarPontoNuvem(true);
     document.addEventListener('visibilitychange',()=>{ if(!document.hidden) _sincronizarPontoNuvem(); });
   }
-  EventBus.on('store:updated', ()=>{ _sincronizarCaixaComServidor(); atualizarKpis(); renderLista(); preencherSugestoes(); atualizarUICaixa(); if(AuthService.isAdmin()) renderColabsHoje(); });
+  EventBus.on('store:updated', ()=>{ _atualizarData(); _sincronizarCaixaComServidor(); atualizarKpis(); renderLista(); preencherSugestoes(); atualizarUICaixa(); if(AuthService.isAdmin()) renderColabsHoje(); });
   EventBus.on('store:ponto',   ()=>{ atualizarKpis(); renderLista(); if(AuthService.isAdmin()) renderColabsHoje(); });
 }
 
@@ -564,10 +560,11 @@ function _atualizarData() {
   if(el) el.textContent=new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'long',year:'numeric'});
   const status=document.getElementById('statusTurno');
   const hoje=Utils.todayISO();
-  const pontosHoje=Store.getPonto().filter(p=>p.dataCurta===hoje&&(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado);
+  const pontosHoje=_pontosDoUsuario().filter(p=>p.dataCurta===hoje&&(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado);
   const ultimo=pontosHoje[0];
   if(!status) return;
-  if(!ultimo)                         status.textContent='Sem registo hoje';
+  if(!AuthService.isAdmin()&&_ehFolga([AuthService.getNome()],hoje)&&!ultimo) status.textContent='🌴 Hoje é sua folga';
+  else if(!ultimo)                         status.textContent='Sem registo hoje';
   else if(ultimo.tipo==='ENTRADA')    status.textContent=`Turno em curso desde ${ultimo.hora}`;
   else                                status.textContent=`Saída registada às ${ultimo.hora}`;
 }
@@ -709,8 +706,9 @@ function _calcSaldoMes(mes){
     const d=dias[dia]; if(!d.sai) return; nDias++;
     const base=new Date(dia+'T00:00:00');
     const e=(d.ent-base)/60000, sm=(d.sai-base)/60000;
-    const p=J.modo==='hora'?Math.max(0,sm-e):Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
-    const n=J.modo==='hora'?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sm);
+    const folga=_ehFolga(vars,dia);
+    const p=(J.modo==='hora'||folga)?Math.max(0,sm-e):Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
+    const n=(J.modo==='hora'||folga)?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sm);
     if(Math.round(p)===0&&Math.round(n)===0) return;
     const av=_vFind(valid,vars,dia);
     if(av&&av.s==='ok'&&av.pos===Math.round(p)&&av.neg===Math.round(n)){ pos+=p; neg+=n; }
@@ -718,7 +716,7 @@ function _calcSaldoMes(mes){
     else { ppos+=p; pneg+=n; nPend++; }
   });
   const fCfg=(Store.getConfig()||{}).jornadaFaltas||{}, jlen=J.fim-J.ini;
-  (J.modo==='hora'?[]:_diasSemRegistro(regs,mes,J.dias)).forEach(dia=>{ const a=_fFind(fCfg,vars,dia); if(!a){ pneg+=jlen; nPend++; } else if(a.s==='falta'){ neg+=jlen; } });
+  (J.modo==='hora'?[]:_diasSemRegistro(regs,mes,J.dias).filter(d=>!_ehFolga(vars,d))).forEach(dia=>{ const a=_fFind(fCfg,vars,dia); if(!a){ pneg+=jlen; nPend++; } else if(a.s==='falta'){ neg+=jlen; } });
   return {pos,neg,ppos,pneg,nPend,nDias};
 }
 function _renderSaldoAtual(){
@@ -1077,7 +1075,7 @@ function salvarCfgJ(){
   }
   const k=_norm(ov.dataset.nome);
   Store.mutateConfig(c=>{ c.jornadaCfg=c.jornadaCfg||{}; c.jornadaCfg[k]={modo,vh,sal:sal>0?sal:'',ini:ini||'',fim:fim||'',dias}; });
-  ov.remove(); renderHistoricoMensal();
+  ov.remove(); renderHistoricoMensal(); atualizarKpis();
 }
 // Unificar nomes (ex.: "gih" → "Gisele") em todos os registros + validações e faltas já decididas
 function abrirUnificar(){
@@ -1107,7 +1105,9 @@ function confirmarUnificar(){
     if(_norm(p.nome)===_norm(o)){ _marcarAnterior(p); p.nome=n; p.editadoEm=new Date().toISOString(); p.editadoPor=AuthService.getNome(); p.editadoMotivo='Unificação de nome: '+o+' → '+n; alt.push(p); }
   }));
   Store.mutateConfig(c=>{ ['jornadaValid','jornadaFaltas'].forEach(f=>{ const m=c[f]; if(!m) return;
-    Object.keys(m).forEach(k=>{ const [nm,dia]=k.split('|'); if(_norm(nm)===_norm(o)){ const nk=String(n).trim().toLowerCase()+'|'+dia; if(!m[nk]) m[nk]=m[k]; delete m[k]; } }); }); });
+    Object.keys(m).forEach(k=>{ const [nm,dia]=k.split('|'); if(_norm(nm)===_norm(o)){ const nk=String(n).trim().toLowerCase()+'|'+dia; if(!m[nk]) m[nk]=m[k]; delete m[k]; } }); });
+    const fg=c.jornadaFolgas; if(fg) Object.keys(fg).forEach(k=>{ const [nm,dia]=k.split('|'); if(nm===_norm(o)&&_norm(o)!==_norm(n)){ const nk=_norm(n)+'|'+dia; if(!fg[nk]) fg[nk]={...fg[k],nome:n}; delete fg[k]; } });
+    const cj=c.jornadaCfg; if(cj&&cj[_norm(o)]&&!cj[_norm(n)]) cj[_norm(n)]=cj[_norm(o)]; });
   alt.forEach(p=>{ if(p._fbSynced&&window.CH?.SyncQueue) window.CH.SyncQueue.enqueue('atualizar','ponto',[p]); });
   document.getElementById('unifOv')?.remove();
   UIService.showToast('Nomes unificados',qtd+' registro(s) atualizado(s)','success');
@@ -1300,6 +1300,7 @@ function renderHistoricoMensal(){
   // Agrupa por nome normalizado (acento/caixa/espaço) — "joão" e "João " viram a mesma pessoa
   const grupos={};
   pontos.forEach(p=>{ const k=_norm(p.nome); (grupos[k]=grupos[k]||{cont:{},regs:[]}); grupos[k].regs.push(p); grupos[k].cont[p.nome]=(grupos[k].cont[p.nome]||0)+1; });
+  _folgasDoMes(_histMes).forEach(f=>{ const k=_norm(f.nome); if(!grupos[k]&&!_oc.has(k)&&(adm||k===meuNome)) grupos[k]={cont:{[f.nome]:1},regs:[]}; });
   const resumo={};
   const _meta=[];
   const cards=Object.values(grupos).map(g=>{
@@ -1335,8 +1336,9 @@ function renderHistoricoMensal(){
       const base=new Date(dia+'T00:00:00');
       const e=(d.ent-base)/60000, sMin=(d.sai-base)/60000;
       const hor=J.modo==='hora';
-      const p=hor?Math.max(0,sMin-e):Math.max(0,J.ini-e)+Math.max(0,sMin-J.fim);
-      const n=hor?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sMin);
+      const folga=_ehFolga(vars,dia);
+      const p=(hor||folga)?Math.max(0,sMin-e):Math.max(0,J.ini-e)+Math.max(0,sMin-J.fim);
+      const n=(hor||folga)?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sMin);
       const saldo=p-n;
       let st='zero', av=_vFind(valid,vars,dia);
       if(Math.round(p)!==0||Math.round(n)!==0){
@@ -1359,13 +1361,13 @@ function renderHistoricoMensal(){
         const v=saldo/60*J.vh;
         reais=`<span class="block text-[8px] font-bold ${st==='ok'?_corSaldo(saldo):'text-slate-600'}">${st==='ok'?'':'≈ '}${v>0?'+':(v<0?'−':'')}${Utils.formatCurrency(Math.abs(v))}</span>`;
       }
-      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}</span><span class="font-black text-right ${cor}">${hor?_hm(saldo):_fmtSaldo(saldo)}${reais}</span><span class="w-24 text-right">${aviso}${acao}${btn}</span></div>`;
+      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}${folga?' 🌴':''}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}</span><span class="font-black text-right ${cor}">${hor?_hm(saldo):_fmtSaldo(saldo)}${reais}</span><span class="w-24 text-right">${aviso}${acao}${btn}</span></div>`;
     });
     // Dias de trabalho sem nenhum registro: o ADM abona ou não
     const ativoCad=!_usuariosAtivos().length||_usuariosAtivos().some(u=>_norm(u.nome)===_norm(nome));
     const fCfg=(Store.getConfig()||{}).jornadaFaltas||{}, jlen=J.fim-J.ini;
     const faltaIt=[], faltaLote=[];
-    if(ativoCad&&J.modo!=='hora') _diasSemRegistro(regs,_histMes,J.dias).forEach(dia=>{
+    if(ativoCad&&J.modo!=='hora') _diasSemRegistro(regs,_histMes,J.dias).filter(d=>!_ehFolga(vars,d)).forEach(dia=>{
       const dd=new Date(dia+'T12:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'});
       const a=_fFind(fCfg,vars,dia), fi=_hfList.push([nome,dia])-1;
       let txt='—', cls='text-slate-500', acao='';
@@ -1373,6 +1375,10 @@ function renderHistoricoMensal(){
       else if(a.s==='abonada'){ txt='abonado'; cls='text-emerald-400'; acao=`<span class="text-emerald-400 font-black" title="Abonado por ${_escS(a.por||'')}">✔</span>${adm?` <button onclick="decidirFalta(${fi},'del')" class="text-slate-500 text-[10px]" title="Desfazer">↺</button>`:''}`; }
       else { vn+=jlen; const v=-jlen/60*J.vh; txt=_fmtSaldo(-jlen)+`<span class="block text-[8px] font-bold">−${Utils.formatCurrency(Math.abs(v))}</span>`; cls='text-red-400'; acao=`<span class="text-red-400 font-black" title="Falta (não abonada por ${_escS(a.por||'')})">✖</span>${adm?` <button onclick="decidirFalta(${fi},'del')" class="text-slate-500 text-[10px]" title="Desfazer">↺</button>`:''}`; }
       faltaIt.push([dia,`<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-slate-500">sem registro</span><span class="font-black text-right ${cls}">${txt}</span><span class="w-24 text-right">${acao}</span></div>`]);
+    });
+    _folgasDoMes(_histMes).filter(f=>!dias[f.dia]&&vars.some(v=>_norm(v)===_norm(f.nome))).forEach(f=>{
+      const dd=new Date(f.dia+'T12:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'});
+      faltaIt.push([f.dia,`<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}</span><span class="text-blue-300 font-black">🌴 Folga</span><span class="text-slate-500">${_escS(f.obs||'')}</span></div>`]);
     });
     const _ks=Object.keys(dias).sort();
     const mergedP=_ks.map((d,i)=>[d,linhas[i]]).concat(faltaIt).sort((a,b)=>a[0].localeCompare(b[0]));
@@ -1410,7 +1416,7 @@ function renderHistoricoMensal(){
     _meta.push(nPend);
     return `<details class="colab-card" ${aberto?'open':''} ontoggle="_hTog(${hk},this.open,${padrao})">
       <summary class="flex items-center gap-2 cursor-pointer">
-        <span class="text-[12px] font-black text-white flex-1 truncate">${nome}${J.modo==='hora'?' <span class="text-[8px] text-blue-300 font-black uppercase">por hora</span>':''}${adm?` <button onclick="event.preventDefault();event.stopPropagation();abrirCfgJ(${_hcList.push(nome)-1})" class="text-slate-400 px-1" title="Pagamento e jornada">⚙</button>`:''}</span>
+        <span class="text-[12px] font-black text-white flex-1 truncate">${nome}${J.modo==='hora'?' <span class="text-[8px] text-blue-300 font-black uppercase">por hora</span>':` <span class="text-[8px] text-slate-500 font-bold">${_hmm(J.ini)}–${_hmm(J.fim)}</span>`}${adm?` <button onclick="event.preventDefault();event.stopPropagation();abrirCfgJ(${_hcList.push(nome)-1})" class="text-slate-400 px-1" title="Pagamento e jornada">⚙</button>`:''}</span>
         ${nPend?`<span class="text-amber-400 font-black text-[10px]">⏳ ${nPend}</span>`:'<span class="text-emerald-400 font-black text-[10px]">✔</span>'}
         <span class="text-sm font-black text-white">${fmt(aPagar)}</span>
         <span class="text-slate-500 text-[10px]">▾</span>
@@ -1481,9 +1487,168 @@ function renderHistoricoMensal(){
       <input type="month" value="${_histMes}" onchange="setHistMes(this.value)" class="inp" style="max-width:11rem" aria-label="Mês" title="Crédito/débito só vale após validação do ADM">
       ${adm?'<span class="flex-1"></span><button onclick="abrirReparo(-1)" class="px-2 py-1.5 rounded-lg bg-blue-600/25 text-blue-300 text-[9px] font-black uppercase whitespace-nowrap">+ Incluir</button>'+menuAdm:'<p class="text-[9px] text-slate-500 font-bold flex-1">Só vale após validação do ADM</p>'}
     </div>`
+    +(adm?`<div class="grid grid-cols-3 gap-2 mb-2">
+      <button onclick="abrirFolga()" class="py-2 rounded-xl bg-blue-600/20 text-blue-300 text-[9px] font-black uppercase">🌴 Folga</button>
+      <button onclick="abrirCarga()" class="py-2 rounded-xl bg-slate-700/40 text-slate-200 text-[9px] font-black uppercase">🕘 Carga horária</button>
+      <button onclick="abrirPdf()" class="py-2 rounded-xl bg-red-600/20 text-red-300 text-[9px] font-black uppercase">📄 PDF</button>
+    </div>`:'')
     +(cardsOrd.join('')||`<div class="flex flex-col items-center justify-center py-16 opacity-30"><i class="fas fa-clock text-5xl text-slate-600 mb-4"></i><p class="text-[10px] font-black">Sem registos neste mês${adm?'':' para '+_escS(AuthService.getNome())}</p></div>`);
   renderSolicBox();
   _renderSaldoAtual();   // o card "Saldo atual" do topo sempre acompanha o Histórico (mesma conta, mesmo instante)
+}
+
+/* ═══════════════════════════════════
+   FOLGAS POR DATA · CARGA HORÁRIA · PDF (só ADM)
+   Folga: config.jornadaFolgas[nome|AAAA-MM-DD]. No dia de folga não há
+   falta nem atraso; se houver batida, o tempo conta como extra (ADM valida).
+═══════════════════════════════════ */
+const _folgas=()=>((Store.getConfig()||{}).jornadaFolgas)||{};
+const _ehFolga=(vars,dia)=>{ const m=_folgas(); return vars.some(v=>!!m[_norm(v)+'|'+dia]); };
+const _folgasDoMes=mes=>Object.entries(_folgas()).filter(([k])=>k.split('|')[1]?.slice(0,7)===mes).map(([k,v])=>({...v,dia:k.split('|')[1]})).sort((a,b)=>a.dia.localeCompare(b.dia));
+const _nomesEquipe=()=>{ const us=_usuariosAtivos().map(u=>u.nome); const l=us.length?us:Store.getPonto().filter(p=>p.tipo==='ENTRADA').map(p=>p.nome).filter(Boolean); return [...new Set(l)].sort((a,b)=>a.localeCompare(b,'pt-BR')); };
+const _optNomes=l=>l.map(n=>`<option value="${_escS(n)}">${_escS(n)}</option>`).join('');
+const _btnCls='flex-1 py-2 rounded-xl text-[10px] font-black uppercase';
+function _overlay(id,html){
+  document.getElementById(id)?.remove();
+  const ov=document.createElement('div'); ov.id=id;
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:90;overflow:auto;padding:16px';
+  ov.innerHTML=`<div class="colab-card" style="max-width:420px;margin:0 auto;background:#0c101a">${html}</div>`;
+  document.body.appendChild(ov);
+}
+
+function abrirFolga(){
+  if(!AuthService.isAdmin()) return;
+  _overlay('folgaOv',`<p class="text-[12px] font-black text-white mb-3">🌴 Dar folga</p>
+    <label class="text-[9px] text-slate-400 font-bold">Colaborador</label><select id="fg-nome" class="inp">${_optNomes(_nomesEquipe())}</select>
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Dia</label><input id="fg-dia" type="date" class="inp" value="${Utils.todayISO()}">
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Observação (opcional)</label><input id="fg-obs" class="inp">
+    <div class="flex gap-2 mt-3"><button onclick="document.getElementById('folgaOv').remove()" class="${_btnCls} bg-slate-800 text-slate-300">Fechar</button>
+    <button onclick="salvarFolga()" class="${_btnCls} bg-emerald-600/30 text-emerald-400">Dar folga</button></div>
+    <p class="text-[9px] text-slate-500 font-black uppercase mt-4 mb-1">Folgas do mês selecionado</p><div id="fg-lista"></div>`);
+  _listarFolgas();
+}
+let _fgList=[];
+function _listarFolgas(){
+  const el=document.getElementById('fg-lista'); if(!el) return;
+  _fgList=_folgasDoMes(_histMes||Utils.todayISO().slice(0,7));
+  el.innerHTML=_fgList.map((f,i)=>`<div class="flex items-center justify-between py-1.5 text-[10px] gap-2"><span class="text-slate-300 font-bold">${f.dia.split('-').reverse().join('/')} · ${_escS(f.nome)}</span><button onclick="removerFolga(${i})" class="text-red-400 font-black">Remover</button></div>`).join('')||'<p class="text-[10px] text-slate-500">Nenhuma folga lançada.</p>';
+}
+function salvarFolga(){
+  if(!AuthService.isAdmin()) return;
+  const nome=document.getElementById('fg-nome').value, dia=document.getElementById('fg-dia').value, obs=document.getElementById('fg-obs').value.trim();
+  if(!nome||!dia){ UIService.showToast('Informe colaborador e dia','','error'); return; }
+  if(_mesFechado(dia.slice(0,7))){ UIService.showToast('Mês fechado','Reabra o mês para alterar','error'); return; }
+  Store.mutateConfig(c=>{ c.jornadaFolgas=c.jornadaFolgas||{}; c.jornadaFolgas[_norm(nome)+'|'+dia]={nome,obs,por:AuthService.getNome(),em:new Date().toISOString()}; });
+  _histMes=dia.slice(0,7);
+  UIService.showToast('Folga registrada',nome+' · '+dia.split('-').reverse().join('/'),'success');
+  renderLista(); _listarFolgas(); _atualizarData();
+}
+function removerFolga(i){
+  if(!AuthService.isAdmin()) return;
+  const f=_fgList[i]; if(!f) return;
+  if(_mesFechado(f.dia.slice(0,7))){ UIService.showToast('Mês fechado','Reabra o mês para alterar','error'); return; }
+  if(!confirm('Remover a folga de '+f.nome+'?')) return;
+  Store.mutateConfig(c=>{ if(c.jornadaFolgas) delete c.jornadaFolgas[_norm(f.nome)+'|'+f.dia]; });
+  renderLista(); _listarFolgas(); _atualizarData();
+}
+
+function abrirCarga(){
+  if(!AuthService.isAdmin()) return;
+  _hcList=_nomesEquipe();
+  _overlay('cargaOv',`<p class="text-[12px] font-black text-white mb-3">🕘 Carga horária</p>
+    ${_hcList.map((n,i)=>{ const J=_cfgJ(n); return `<button onclick="document.getElementById('cargaOv').remove();_hcList=_nomesEquipe();abrirCfgJ(${i})" class="w-full flex justify-between py-2 text-[11px] font-bold"><span class="text-slate-200">${_escS(n)}</span><span class="text-slate-400">${J.modo==='hora'?'por hora':'das '+_hmm(J.ini)+' às '+_hmm(J.fim)} ✎</span></button>`; }).join('')}
+    <div class="flex mt-3"><button onclick="document.getElementById('cargaOv').remove()" class="${_btnCls} bg-slate-800 text-slate-300">Fechar</button></div>`);
+}
+
+/* ── PDF do histórico ── */
+function abrirPdf(){
+  if(!AuthService.isAdmin()) return;
+  const mes=_histMes||Utils.todayISO().slice(0,7);
+  _overlay('pdfOv',`<p class="text-[12px] font-black text-white mb-3">📄 Histórico em PDF</p>
+    <label class="text-[9px] text-slate-400 font-bold">Colaborador</label><select id="pdf-nome" class="inp"><option value="">Todos</option>${_optNomes(_nomesEquipe())}</select>
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Do mês</label><input id="pdf-de" type="month" class="inp" value="${mes}">
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Até o mês</label><input id="pdf-ate" type="month" class="inp" value="${mes}">
+    <div class="flex gap-2 mt-3"><button onclick="document.getElementById('pdfOv').remove()" class="${_btnCls} bg-slate-800 text-slate-300">Fechar</button>
+    <button id="pdf-btn" onclick="gerarPdf()" class="${_btnCls} bg-red-600/30 text-red-300">Baixar PDF</button></div>`);
+}
+const _script=src=>new Promise((ok,err)=>{ const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=()=>{ s.remove(); err(new Error('Sem conexão para carregar o gerador de PDF')); }; document.head.appendChild(s); });
+async function _carregarPdfLib(){
+  if(!window.jspdf) await _script('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  if(!window.jspdf.jsPDF.API.autoTable) await _script('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+}
+// Linhas de um colaborador num mês, com as mesmas regras do Histórico Mensal
+function _linhasMes(nome,mes){
+  const J=_cfgJ(nome), k=_norm(nome), hor=J.modo==='hora';
+  const regs=Store.getPonto().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm&&_norm(p.nome)===k).sort((a,b)=>a.criadoEm.localeCompare(b.criadoEm));
+  const vars=[...new Set([nome,...regs.map(p=>p.nome)])], cfg=Store.getConfig()||{}, dias={};
+  for(let i=0;i<regs.length;i++){
+    if(regs[i].tipo!=='ENTRADA'||(regs[i].dataCurta||'').slice(0,7)!==mes) continue;
+    const ent=new Date(regs[i].criadoEm);
+    const sai=(regs[i+1]&&regs[i+1].tipo==='SAÍDA')?new Date(regs[i+1].criadoEm):null;
+    const d=dias[regs[i].dataCurta]=dias[regs[i].dataCurta]||{pares:[],ent,sai:null,min:0};
+    d.pares.push(_hhmm(ent)+' - '+(sai?_hhmm(sai):'sem saída'));
+    if(sai){ d.min+=(sai-ent)/60000; if(!d.sai||sai>d.sai) d.sai=sai; i++; }
+  }
+  const t={pos:0,neg:0,trab:0,folgas:0,faltas:0,pend:0}, linhas={};
+  Object.entries(dias).forEach(([dia,d])=>{
+    t.trab+=d.min;
+    const folga=_ehFolga(vars,dia); if(folga) t.folgas++;
+    let saldo='-', sit=folga?'Folga (trabalhada)':'';
+    if(d.sai){
+      const base=new Date(dia+'T00:00:00'), e=(d.ent-base)/60000, sm=(d.sai-base)/60000;
+      const p=(hor||folga)?Math.max(0,sm-e):Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
+      const n=(hor||folga)?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sm);
+      saldo=hor?_hm(p):_fmtSaldo(p-n).replace('−','-');
+      if(Math.round(p)||Math.round(n)){
+        const av=_vFind(cfg.jornadaValid||{},vars,dia), igual=av&&av.pos===Math.round(p)&&av.neg===Math.round(n);
+        const st=igual?(av.s==='ok'?'Validado':'Rejeitado'):'Pendente';
+        if(st==='Validado'){ t.pos+=p; t.neg+=n; } else if(st==='Pendente') t.pend++;
+        sit=(sit?sit+' · ':'')+st;
+      }
+    } else sit=(sit?sit+' · ':'')+'Incompleto';
+    linhas[dia]=[d.pares.join('\n'),_hm(d.min),saldo,sit||'OK'];
+  });
+  _folgasDoMes(mes).filter(f=>_norm(f.nome)===k&&!linhas[f.dia]).forEach(f=>{ t.folgas++; linhas[f.dia]=['-','-','-','Folga'+(f.obs?' · '+f.obs:'')]; });
+  if(!hor) _diasSemRegistro(regs,mes,J.dias).filter(d=>!_ehFolga(vars,d)).forEach(dia=>{
+    const a=_fFind(cfg.jornadaFaltas||{},vars,dia), jlen=J.fim-J.ini;
+    if(!a) t.pend++; else if(a.s==='falta'){ t.faltas++; t.neg+=jlen; }
+    linhas[dia]=['-','-',a&&a.s==='falta'?'-'+_hm(jlen):'-',!a?'Sem registro (pendente)':(a.s==='falta'?'Falta':'Abonado')];
+  });
+  const corpo=Object.keys(linhas).sort().map(dia=>[new Date(dia+'T12:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'}),...linhas[dia]]);
+  return {J,corpo,t};
+}
+function _mesesEntre(de,ate){
+  const out=[]; let [a,m]=de.split('-').map(Number);
+  while(out.length<36){ const k=a+'-'+String(m).padStart(2,'0'); if(k>ate) break; out.push(k); if(++m>12){ m=1; a++; } }
+  return out;
+}
+async function gerarPdf(){
+  if(!AuthService.isAdmin()) return;
+  const sel=document.getElementById('pdf-nome').value, de=document.getElementById('pdf-de').value, ate=document.getElementById('pdf-ate').value;
+  if(!de||!ate||de>ate){ UIService.showToast('Confira o período','','error'); return; }
+  const btn=document.getElementById('pdf-btn'); btn.disabled=true; btn.textContent='Gerando…';
+  try{
+    await _carregarPdfLib();
+    const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'});
+    let paginas=0;
+    (sel?[sel]:_nomesEquipe()).forEach(nome=>_mesesEntre(de,ate).forEach(mes=>{
+      const r=_linhasMes(nome,mes); if(!r.corpo.length) return;
+      if(paginas++) doc.addPage();
+      const [a,m]=mes.split('-');
+      doc.setFontSize(13); doc.text('CH Geladas - Histórico de Ponto',14,15);
+      doc.setFontSize(10); doc.text(nome+'  |  '+m+'/'+a,14,22);
+      doc.text(r.J.modo==='hora'?'Pagamento por hora':'Jornada: das '+_hmm(r.J.ini)+' às '+_hmm(r.J.fim),14,27);
+      doc.autoTable({startY:31,head:[['Dia','Entrada - Saída','Trabalhado','Saldo','Situação']],body:r.corpo,styles:{fontSize:8},headStyles:{fillColor:[16,120,90]}});
+      let y=doc.lastAutoTable.finalY+7;
+      if(y>255){ doc.addPage(); y=20; }
+      doc.text('Trabalhado: '+_hm(r.t.trab)+'   Extra validado: '+_hm(r.t.pos)+'   Débito validado: '+_hm(r.t.neg),14,y);
+      doc.text('Folgas: '+r.t.folgas+'   Faltas: '+r.t.faltas+'   Pendências: '+r.t.pend,14,y+5);
+      doc.text('Assinatura do colaborador: ______________________________',14,y+18);
+    }));
+    if(!paginas){ UIService.showToast('Sem registros no período','','warning'); return; }
+    doc.save('ponto_'+(sel?_norm(sel).replace(/\W+/g,'-'):'equipe')+'_'+de+(ate!==de?'_a_'+ate:'')+'.pdf');
+  }catch(e){ UIService.showToast('Não foi possível gerar o PDF',e.message||'','error'); }
+  finally{ btn.disabled=false; btn.textContent='Baixar PDF'; }
 }
 
 function renderPorColaborador() {
