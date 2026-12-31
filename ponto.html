@@ -165,7 +165,8 @@ body{background-image:radial-gradient(ellipse at 50% 0%,rgba(16,185,129,.04) 0%,
       </div>
 
       <!-- Campos abertura -->
-      <div id="camposAbertura" class="grid grid-cols-2 gap-2 mb-2">
+      <button id="btnAjustarCaixa" onclick="abrirAjusteCaixa()" class="hidden w-full py-2 mb-3 rounded-xl bg-amber-600/20 text-amber-300 text-[10px] font-black uppercase">✎ Ajustar caixa (ADM)</button>
+<div id="camposAbertura" class="grid grid-cols-2 gap-2 mb-2">
         <div>
           <label class="label !text-amber-400">Troco Inicial (R$)</label>
           <input type="number" id="caixaTrocoInicial" class="inp !py-2" placeholder="0,00" step="0.01" min="0">
@@ -669,8 +670,8 @@ function renderColabsHoje() {
     return `<div class="colab-card">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <div class="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center font-black text-sm text-slate-300">${nome.charAt(0).toUpperCase()}</div>
-          <p class="text-[12px] font-black text-white">${nome}</p>
+          <div class="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center font-black text-sm text-slate-300">${_escS(nome.charAt(0).toUpperCase())}</div>
+          <p class="text-[12px] font-black text-white">${_escS(nome)}</p>
         </div>
         <span class="badge ${ativo?'b-green':'b-slate'}">${ativo?'● Ativo':'○ Saiu'}</span>
       </div>
@@ -697,7 +698,8 @@ function _calcSaldoMes(mes){
     const dia=regs[i].dataCurta; if(!dia||dia.slice(0,7)!==mes) continue;
     const ent=new Date(regs[i].criadoEm);
     const prox=(regs[i+1]&&regs[i+1].tipo==='SAÍDA')?new Date(regs[i+1].criadoEm):null;
-    const d=dias[dia]=dias[dia]||{ent,sai:null};
+    const d=dias[dia]=dias[dia]||{ent,sai:null,trab:0};
+    if(prox) d.trab+=prox-ent;
     if(ent<d.ent) d.ent=ent;
     if(prox){ if(!d.sai||prox>d.sai) d.sai=prox; i++; }
   }
@@ -707,8 +709,9 @@ function _calcSaldoMes(mes){
     const base=new Date(dia+'T00:00:00');
     const e=(d.ent-base)/60000, sm=(d.sai-base)/60000;
     const folga=_ehFolga(vars,dia);
-    const p=(J.modo==='hora'||folga)?Math.max(0,sm-e):Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
-    const n=(J.modo==='hora'||folga)?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sm);
+    const gap=_intervalo(d,dia);
+    const p=(J.modo==='hora'||folga)?Math.max(0,sm-e-gap):Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
+    const n=(J.modo==='hora'||folga)?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sm)+(J.int!=null?Math.max(0,gap-J.int):0);
     if(Math.round(p)===0&&Math.round(n)===0) return;
     const av=_vFind(valid,vars,dia);
     if(av&&av.s==='ok'&&av.pos===Math.round(p)&&av.neg===Math.round(n)){ pos+=p; neg+=n; }
@@ -826,7 +829,7 @@ function renderLista() {
           <div class="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 bg-amber-500/15 text-amber-400"><i class="fas fa-cash-register text-sm"></i></div>
           <div class="flex-1 min-w-0">
             <p class="text-[10px] font-black text-amber-300">Fechamento de Caixa</p>
-            <p class="text-[8px] text-slate-500 font-bold">${p.nome||d.operador||'—'} · ${Utils.formatCurrency(d.totalCaixa||0)}${d.caixaFisico!=null?' · Físico: '+Utils.formatCurrency(d.caixaFisico):''}</p>
+            <p class="text-[8px] text-slate-500 font-bold">${_escS(p.nome||d.operador||'—')} · ${Utils.formatCurrency(d.totalCaixa||0)}${d.caixaFisico!=null?' · Físico: '+Utils.formatCurrency(d.caixaFisico):''}${d.ajustes?.length?' · ✎ ajustado':''}</p>
           </div>
           <span class="badge b-amber flex-shrink-0">Caixa</span>
           ${_admBtns(p)}
@@ -839,7 +842,7 @@ function renderLista() {
           <div class="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 bg-purple-500/15 text-purple-400"><i class="fas fa-money-bill-wave text-sm"></i></div>
           <div class="flex-1 min-w-0">
             <p class="text-[10px] font-black text-purple-300 ${p.cancelado?'line-through':''}">Sangria — ${Utils.formatCurrency(d.valor||0)}</p>
-            <p class="text-[8px] text-slate-500 font-bold">${d.motivo||'—'}${d.responsavel?' · '+d.responsavel:''} · ${p.hora||''}</p>
+            <p class="text-[8px] text-slate-500 font-bold">${_escS(d.motivo||'—')}${d.responsavel?' · '+_escS(d.responsavel):''} · ${p.hora||''}</p>
           </div>
           <span class="badge ${p.cancelado?'b-cancel':'b-purple'} flex-shrink-0">${p.cancelado?'Cancelado':'Sangria'}</span>
           ${_admBtns(p)}
@@ -852,7 +855,7 @@ function renderLista() {
           <div class="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 bg-orange-500/15 text-orange-400"><i class="fas fa-hand-holding-usd text-sm"></i></div>
           <div class="flex-1 min-w-0">
             <p class="text-[10px] font-black text-orange-300 ${p.cancelado?'line-through':''}">Retirada — ${Utils.formatCurrency(d.valor||0)}</p>
-            <p class="text-[8px] text-slate-500 font-bold">${d.motivo||'—'} · ${p.hora||''}</p>
+            <p class="text-[8px] text-slate-500 font-bold">${_escS(d.motivo||'—')} · ${p.hora||''}</p>
           </div>
           <span class="badge ${p.cancelado?'b-cancel':'b-orange'} flex-shrink-0">${p.cancelado?'Cancelado':'Retirada'}</span>
           ${_admBtns(p)}
@@ -865,7 +868,7 @@ function renderLista() {
           <i class="fas ${entrada?'fa-sign-in-alt':'fa-sign-out-alt'} text-sm"></i>
         </div>
         <div class="flex-1 min-w-0">
-          <p class="text-[11px] font-black text-white truncate ${p.cancelado?'line-through':''}">${p.nome}</p>
+          <p class="text-[11px] font-black text-white truncate ${p.cancelado?'line-through':''}">${_escS(p.nome)}</p>
           <p class="text-[8px] text-slate-500 font-bold">${p.horaFull||p.hora||'—'}${p.cancelado?' · CANCELADO':''}</p>
         </div>
         <span class="badge ${p.cancelado?'b-cancel':(entrada?'b-green':'b-red')} flex-shrink-0">${p.cancelado?'Cancelado':p.tipo}</span>
@@ -899,7 +902,7 @@ function _cfgJ(nome){
   const c=(((Store.getConfig()||{}).jornadaCfg)||{})[_norm(nome)]||{};
   const sal=parseFloat(c.sal), vh=parseFloat(c.vh);
   return {sal:sal>0?sal:SAL_BASE, vh:vh>=0?vh:VALOR_HORA, ini:_toMin(c.ini,JORNADA_INI), fim:_toMin(c.fim,JORNADA_FIM),
-    modo:c.modo==='hora'?'hora':'mensal', dias:(Array.isArray(c.dias)&&c.dias.length)?c.dias.map(Number):DIAS_TRABALHO};
+    modo:c.modo==='hora'?'hora':'mensal', int:(parseFloat(c.int)>=0?parseFloat(c.int):null), dias:(Array.isArray(c.dias)&&c.dias.length)?c.dias.map(Number):DIAS_TRABALHO};
 }
 // Valor a pagar: mensal = salário ± horas validadas; por hora = horas trabalhadas validadas × valor da hora
 const _aPagarR=x=>x.J.modo==='hora'?(x.pos/60*x.J.vh):(x.J.sal+(x.pos-x.neg)/60*x.J.vh);
@@ -951,6 +954,9 @@ function salvarOcultos(){
 }
 const _fechamentos=()=>((Store.getConfig()||{}).jornadaFechamentos)||{};
 const _mesFechado=m=>!!_fechamentos()[m];
+// Minutos fora entre a 1ª entrada e a última saída (almoço, saídas no meio do dia).
+// Meses já fechados (pagos) mantêm a regra antiga, sem descontar.
+const _intervalo=(d,dia)=>(!d.sai||_mesFechado(dia.slice(0,7)))?0:Math.max(0,(d.sai-d.ent-d.trab)/60000);
 let _histMes='';
 function _fmtSaldo(m){
   const a=Math.abs(Math.round(m));
@@ -1054,6 +1060,7 @@ function abrirCfgJ(ci){
       <label class="text-[9px] text-slate-400 font-bold mt-2 block">Salário base (R$)</label><input id="cj-sal" class="inp" inputmode="decimal" value="${String(J.sal).replace('.',',')}">
       <label class="text-[9px] text-slate-400 font-bold mt-2 block">Entrada da jornada</label><input id="cj-ini" type="time" class="inp" value="${_hmm(J.ini)}">
       <label class="text-[9px] text-slate-400 font-bold mt-2 block">Saída da jornada</label><input id="cj-fim" type="time" class="inp" value="${_hmm(J.fim)}">
+      <label class="text-[9px] text-slate-400 font-bold mt-2 block">Intervalo permitido (minutos). Vazio = não desconta</label><input id="cj-int" class="inp" inputmode="numeric" value="${J.int??''}">
     </div>
     <div id="cj-dias"><p class="text-[9px] text-slate-400 font-bold mt-2 mb-1">Dias de trabalho (folga = desmarcado)</p>
       <div class="flex flex-wrap gap-2">${dn.map((d,i)=>`<label class="text-[10px] text-slate-300 font-bold"><input type="checkbox" id="cj-d${i}" ${J.dias.includes(i)?'checked':''}> ${d}</label>`).join('')}</div></div>
@@ -1067,6 +1074,8 @@ function salvarCfgJ(){
   const g=id=>document.getElementById(id), n=id=>parseFloat(String(g(id).value).replace(',','.'));
   const modo=g('cj-modo').value, vh=n('cj-vh'), sal=n('cj-sal'), ini=g('cj-ini').value, fim=g('cj-fim').value;
   const dias=[0,1,2,3,4,5,6].filter(d=>g('cj-d'+d).checked);
+  const itv=g('cj-int').value.trim()===''?'':n('cj-int');
+  if(itv!==''&&!(itv>=0)){ UIService.showToast('Intervalo inválido','Informe os minutos ou deixe vazio','error'); return; }
   if(modo==='hora'){
     if(!(vh>0)){ UIService.showToast('Informe o valor da hora','Maior que zero','error'); return; }
   }else{
@@ -1074,7 +1083,7 @@ function salvarCfgJ(){
     if(!dias.length){ UIService.showToast('Marque ao menos 1 dia de trabalho','','error'); return; }
   }
   const k=_norm(ov.dataset.nome);
-  Store.mutateConfig(c=>{ c.jornadaCfg=c.jornadaCfg||{}; c.jornadaCfg[k]={modo,vh,sal:sal>0?sal:'',ini:ini||'',fim:fim||'',dias}; });
+  Store.mutateConfig(c=>{ c.jornadaCfg=c.jornadaCfg||{}; c.jornadaCfg[k]={modo,vh,sal:sal>0?sal:'',ini:ini||'',fim:fim||'',int:itv,dias}; });
   ov.remove(); renderHistoricoMensal(); atualizarKpis();
 }
 // Unificar nomes (ex.: "gih" → "Gisele") em todos os registros + validações e faltas já decididas
@@ -1316,7 +1325,8 @@ function renderHistoricoMensal(){
       if(!dia||dia.slice(0,7)!==_histMes) continue;
       const ent=new Date(regs[i].criadoEm);
       const prox=(regs[i+1]&&regs[i+1].tipo==='SAÍDA')?new Date(regs[i+1].criadoEm):null;
-      const d=dias[dia]=dias[dia]||{ent:ent,sai:null,entId:regs[i].id,saiId:''};
+      const d=dias[dia]=dias[dia]||{ent:ent,sai:null,entId:regs[i].id,saiId:'',trab:0};
+      if(prox) d.trab+=prox-ent;
       if(ent<d.ent){ d.ent=ent; d.entId=regs[i].id; }
       if(prox){ if(!d.sai||prox>d.sai){ d.sai=prox; d.saiId=regs[i+1].id; } i++; }
     }
@@ -1337,8 +1347,9 @@ function renderHistoricoMensal(){
       const e=(d.ent-base)/60000, sMin=(d.sai-base)/60000;
       const hor=J.modo==='hora';
       const folga=_ehFolga(vars,dia);
-      const p=(hor||folga)?Math.max(0,sMin-e):Math.max(0,J.ini-e)+Math.max(0,sMin-J.fim);
-      const n=(hor||folga)?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sMin);
+      const gap=_intervalo(d,dia);
+      const p=(hor||folga)?Math.max(0,sMin-e-gap):Math.max(0,J.ini-e)+Math.max(0,sMin-J.fim);
+      const n=(hor||folga)?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sMin)+(J.int!=null?Math.max(0,gap-J.int):0);
       const saldo=p-n;
       let st='zero', av=_vFind(valid,vars,dia);
       if(Math.round(p)!==0||Math.round(n)!==0){
@@ -1361,7 +1372,7 @@ function renderHistoricoMensal(){
         const v=saldo/60*J.vh;
         reais=`<span class="block text-[8px] font-bold ${st==='ok'?_corSaldo(saldo):'text-slate-600'}">${st==='ok'?'':'≈ '}${v>0?'+':(v<0?'−':'')}${Utils.formatCurrency(Math.abs(v))}</span>`;
       }
-      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}${folga?' 🌴':''}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}</span><span class="font-black text-right ${cor}">${hor?_hm(saldo):_fmtSaldo(saldo)}${reais}</span><span class="w-24 text-right">${aviso}${acao}${btn}</span></div>`;
+      return `<div class="flex items-center justify-between py-1.5 text-[10px] gap-1"><span class="text-slate-300 font-bold">${dd}${folga?' 🌴':''}</span><span class="text-slate-400">${_hhmm(d.ent)} → ${_hhmm(d.sai)}${gap>=1?`<span class="block text-[8px] text-slate-500">⏸ ${_hm(gap)} fora</span>`:''}</span><span class="font-black text-right ${cor}">${hor?_hm(saldo):_fmtSaldo(saldo)}${reais}</span><span class="w-24 text-right">${aviso}${acao}${btn}</span></div>`;
     });
     // Dias de trabalho sem nenhum registro: o ADM abona ou não
     const ativoCad=!_usuariosAtivos().length||_usuariosAtivos().some(u=>_norm(u.nome)===_norm(nome));
@@ -1416,7 +1427,7 @@ function renderHistoricoMensal(){
     _meta.push(nPend);
     return `<details class="colab-card" ${aberto?'open':''} ontoggle="_hTog(${hk},this.open,${padrao})">
       <summary class="flex items-center gap-2 cursor-pointer">
-        <span class="text-[12px] font-black text-white flex-1 truncate">${nome}${J.modo==='hora'?' <span class="text-[8px] text-blue-300 font-black uppercase">por hora</span>':` <span class="text-[8px] text-slate-500 font-bold">${_hmm(J.ini)}–${_hmm(J.fim)}</span>`}${adm?` <button onclick="event.preventDefault();event.stopPropagation();abrirCfgJ(${_hcList.push(nome)-1})" class="text-slate-400 px-1" title="Pagamento e jornada">⚙</button>`:''}</span>
+        <span class="text-[12px] font-black text-white flex-1 truncate">${_escS(nome)}${J.modo==='hora'?' <span class="text-[8px] text-blue-300 font-black uppercase">por hora</span>':` <span class="text-[8px] text-slate-500 font-bold">${_hmm(J.ini)}–${_hmm(J.fim)}</span>`}${adm?` <button onclick="event.preventDefault();event.stopPropagation();abrirCfgJ(${_hcList.push(nome)-1})" class="text-slate-400 px-1" title="Pagamento e jornada">⚙</button>`:''}</span>
         ${nPend?`<span class="text-amber-400 font-black text-[10px]">⏳ ${nPend}</span>`:'<span class="text-emerald-400 font-black text-[10px]">✔</span>'}
         <span class="text-sm font-black text-white">${fmt(aPagar)}</span>
         <span class="text-slate-500 text-[10px]">▾</span>
@@ -1597,8 +1608,9 @@ function _linhasMes(nome,mes){
     let saldo='-', sit=folga?'Folga (trabalhada)':'';
     if(d.sai){
       const base=new Date(dia+'T00:00:00'), e=(d.ent-base)/60000, sm=(d.sai-base)/60000;
-      const p=(hor||folga)?Math.max(0,sm-e):Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
-      const n=(hor||folga)?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sm);
+      const gap=_intervalo({ent:d.ent,sai:d.sai,trab:d.min*60000},dia);
+      const p=(hor||folga)?Math.max(0,sm-e-gap):Math.max(0,J.ini-e)+Math.max(0,sm-J.fim);
+      const n=(hor||folga)?0:Math.max(0,e-J.ini)+Math.max(0,J.fim-sm)+(J.int!=null?Math.max(0,gap-J.int):0);
       saldo=hor?_hm(p):_fmtSaldo(p-n).replace('−','-');
       if(Math.round(p)||Math.round(n)){
         const av=_vFind(cfg.jornadaValid||{},vars,dia), igual=av&&av.pos===Math.round(p)&&av.neg===Math.round(n);
@@ -1758,9 +1770,9 @@ function renderPorColaborador() {
     return `<div class="colab-card">
       <div class="flex items-center justify-between mb-2">
         <div class="flex items-center gap-2">
-          <div class="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center font-black text-sm text-slate-300">${nome.charAt(0).toUpperCase()}</div>
+          <div class="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center font-black text-sm text-slate-300">${_escS(nome.charAt(0).toUpperCase())}</div>
           <div>
-            <p class="text-[12px] font-black text-white">${nome}</p>
+            <p class="text-[12px] font-black text-white">${_escS(nome)}</p>
             ${d.ultimoHoje?`<p class="text-[8px] text-slate-500 font-bold">Último hoje: ${d.ultimoHoje.hora}</p>`:'<p class="text-[8px] text-slate-600 font-bold">Sem registo hoje</p>'}
           </div>
         </div>
@@ -1801,8 +1813,8 @@ function abrirRelatorio() {
   document.getElementById('relColabs').innerHTML=Object.entries(colabs).sort((a,b)=>a[0].localeCompare(b[0])).map(([nome,d])=>`
     <div class="flex items-center justify-between bg-slate-900/60 border border-white/5 rounded-xl px-3 py-2.5">
       <div class="flex items-center gap-2">
-        <div class="w-7 h-7 rounded-lg bg-slate-800 flex items-center justify-center font-black text-xs text-slate-400">${(nome||'?').charAt(0).toUpperCase()}</div>
-        <span class="text-[10px] font-black text-white">${nome}</span>
+        <div class="w-7 h-7 rounded-lg bg-slate-800 flex items-center justify-center font-black text-xs text-slate-400">${_escS((nome||'?').charAt(0).toUpperCase())}</div>
+        <span class="text-[10px] font-black text-white">${_escS(nome)}</span>
       </div>
       <div class="flex gap-3 text-right">
         <div><p class="text-[8px] text-emerald-400 font-black">${d.entradas}</p><p class="text-[7px] text-slate-600">entradas</p></div>
@@ -1823,7 +1835,7 @@ function abrirRelatorio() {
       const diffColor=diff!=null?(Math.abs(diff)<0.01?'text-emerald-400':diff>0?'text-blue-400':'text-red-400'):'';
       return `<div class="bg-slate-900/60 border border-white/5 rounded-xl p-3 space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[10px] font-black text-emerald-400">💰 ${d.operador||c.nome||'—'}</span>
+          <span class="text-[10px] font-black text-emerald-400">💰 ${_escS(d.operador||c.nome||'—')}</span>
           <span class="badge b-green text-[7px]">Fechado</span>
         </div>
         <div class="grid grid-cols-2 gap-1">
@@ -1906,7 +1918,8 @@ function _calcularEsperado() {
   // de fato não se concretizaram) ficam de fora; 'pendente', 'aprovada',
   // 'validada', 'concluida' e 'erro_validacao' contam normalmente, pois o
   // dinheiro já está fisicamente na gaveta nesses casos.
-  const vendas         =Store.getVendas().filter(v=>!['cancelada','rejeitada'].includes(v.status)&&(()=>{const ts=v.criadoEm||v.timestamp||'';return ts?new Date(ts)>=abertoEm:v.dataCurta===Utils.todayISO();})());
+  const dono           =_norm(_caixaAtual.operador);
+  const vendas         =Store.getVendas().filter(v=>!['cancelada','rejeitada'].includes(v.status)&&(!v.operador||_norm(v.operador)===dono)&&(()=>{const ts=v.criadoEm||v.timestamp||'';return ts?new Date(ts)>=abertoEm:v.dataCurta===Utils.todayISO();})());
   // Pagamento misto (ex.: "Dinheiro+Pix") só entra no caixa físico pela parcela
   // em dinheiro (v._parcelaDinheiro) — o resto (Pix/Débito/Crédito) não é
   // dinheiro físico. Contar v.total inteiro (como era antes) inflava o
@@ -2001,7 +2014,26 @@ function fecharCaixa() {
   if(fisicoInp) fisicoInp.value='';
   document.getElementById('fcDiferencaBox')?.classList.add('hidden');
   window._fcTemp={trocoInicial,dinheiro,totalRetiradas,totalSangrias,esperado,vendas};
+  _avisarVendasSemCaixa();
   UIService.openModal('modalFecharCaixa');
+}
+
+// Dinheiro vendido por quem não tem caixa aberto não entra em caixa nenhum: avisar no fechamento
+function _avisarVendasSemCaixa(){
+  const box=document.getElementById('fcDiferencaBox'); if(!box||!_caixaAtual) return;
+  let el=document.getElementById('fcSemCaixa');
+  if(!el){ el=document.createElement('p'); el.id='fcSemCaixa'; el.className='text-[10px] text-amber-400 font-bold mb-2'; box.parentNode.insertBefore(el,box); }
+  const abertos=new Set(Object.values(Store.getCaixaStatus()||{}).filter(c=>c?.aberto).map(c=>_norm(c.nome)));
+  abertos.add(_norm(_caixaAtual.operador));
+  const desde=new Date(_caixaAtual.abertoEm), por={};
+  Store.getVendas().forEach(v=>{
+    const forma=String(v.formaPgto||'');
+    if(['cancelada','rejeitada'].includes(v.status)||!v.operador||abertos.has(_norm(v.operador))||new Date(v.criadoEm||0)<desde) return;
+    const val=forma.startsWith('Dinheiro+')?(v._parcelaDinheiro||0):(forma.toLowerCase().includes('dinheiro')?(v.total||0):0);
+    if(val) por[v.operador]=(por[v.operador]||0)+val;
+  });
+  const l=Object.entries(por).map(([n,v])=>n+' '+Utils.formatCurrency(v));
+  el.textContent=l.length?'⚠ Dinheiro vendido por quem está sem caixa (não entra neste esperado): '+l.join(', '):'';
 }
 
 function atualizarDiferenca() {
@@ -2163,8 +2195,8 @@ function confirmarMovCaixa(tipo) {
     `${emoji} <b>${label} — CH Geladas</b>\n━━━━━━━━━━━━━━━━━━\n`+
     `👤 <b>Operador:</b> ${_caixaAtual.operador}\n`+
     `💵 <b>Valor:</b> ${Utils.formatCurrency(valor)}\n`+
-    `📝 <b>${isSangria?'Destino':'Motivo'}:</b> ${motivo}\n`+
-    (responsavel?`👤 <b>Responsável:</b> ${responsavel}\n`:'')+
+    `📝 <b>${isSangria?'Destino':'Motivo'}:</b> ${_escS(motivo)}\n`+
+    (responsavel?`👤 <b>Responsável:</b> ${_escS(responsavel)}\n`:'')+
     `🕐 <b>Hora:</b> ${obj.hora}`
   );
 
@@ -2175,9 +2207,88 @@ function confirmarMovCaixa(tipo) {
 }
 
 /* ═══════════════════════════════════
+   AJUSTE DE CAIXA (só ADM)
+   Corrige troco inicial (aberto ou fechado) e valor contado (fechado).
+   Cada ajuste fica em .ajustes com valor antigo, novo, motivo e autor.
+═══════════════════════════════════ */
+let _ajLista=[], _ajSel=null;
+const _num=v=>Math.round(v*100)/100;
+const _quando=d=>d?new Date(d).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+function abrirAjusteCaixa(){
+  if(!AuthService.isAdmin()) return;
+  const abertos=Object.entries(Store.getCaixaStatus()||{}).filter(([,v])=>v?.aberto&&v.caixaCompleto)
+    .map(([slug,v])=>({aberto:true,slug,nome:v.nome||v.caixaCompleto.operador,dados:v.caixaCompleto}));
+  const fechados=Store.getPonto().filter(p=>p.tipo==='CAIXA_FECHAMENTO'&&p.dados)
+    .sort((a,b)=>String(b.criadoEm||'').localeCompare(String(a.criadoEm||''))).slice(0,30)
+    .map(p=>({aberto:false,id:p.id,nome:p.nome||p.dados.operador,dados:p.dados}));
+  _ajLista=[...abertos,...fechados];
+  _overlay('ajOv',`<p class="text-[12px] font-black text-white mb-3">✎ Ajustar caixa</p>
+    ${_ajLista.map((c,i)=>`<button onclick="editarAjusteCaixa(${i})" class="w-full flex justify-between gap-2 py-2 text-[11px] font-bold text-left"><span class="text-slate-200">${_escS(c.nome)}<br><span class="text-[9px] text-slate-500">${c.aberto?'Aberto em '+_quando(c.dados.abertoEm):'Fechado em '+_quando(c.dados.fechadoEm)}</span></span><span class="${c.aberto?'text-emerald-400':'text-slate-400'}">${c.aberto?'ABERTO':'FECHADO'} ✎</span></button>`).join('')||'<p class="text-[10px] text-slate-500">Nenhum caixa encontrado.</p>'}
+    <div class="flex mt-3"><button onclick="document.getElementById('ajOv').remove()" class="${_btnCls} bg-slate-800 text-slate-300">Fechar</button></div>`);
+}
+function editarAjusteCaixa(i){
+  if(!AuthService.isAdmin()) return;
+  const c=_ajLista[i]; if(!c) return; _ajSel=c;
+  const d=c.dados;
+  _overlay('ajOv',`<p class="text-[12px] font-black text-white">✎ ${_escS(c.nome)}</p>
+    <p class="text-[9px] text-slate-500 font-bold mb-3">${c.aberto?'Caixa aberto em '+_quando(d.abertoEm):'Fechado em '+_quando(d.fechadoEm)}</p>
+    <label class="text-[9px] text-slate-400 font-bold">Troco inicial (abertura)</label><input id="aj-troco" type="number" step="0.01" min="0" inputmode="decimal" class="inp" value="${(d.trocoInicial||0).toFixed(2)}">
+    ${c.aberto?'':`<label class="text-[9px] text-slate-400 font-bold mt-2 block">Valor contado (fechamento)</label><input id="aj-fisico" type="number" step="0.01" min="0" inputmode="decimal" class="inp" value="${d.caixaFisico!=null?d.caixaFisico.toFixed(2):''}">`}
+    <label class="text-[9px] text-slate-400 font-bold mt-2 block">Motivo (obrigatório)</label><input id="aj-motivo" class="inp">
+    ${(d.ajustes||[]).map(a=>`<p class="text-[9px] text-slate-500 mt-2">${_quando(a.em)} · ${_escS(a.por)}: ${_escS(a.resumo)} (${_escS(a.motivo)})</p>`).join('')}
+    <div class="flex gap-2 mt-3"><button onclick="abrirAjusteCaixa()" class="${_btnCls} bg-slate-800 text-slate-300">Voltar</button>
+    <button onclick="salvarAjusteCaixa()" class="${_btnCls} bg-amber-600/30 text-amber-300">Salvar ajuste</button></div>`);
+}
+function salvarAjusteCaixa(){
+  if(!AuthService.isAdmin()||!_ajSel) return;
+  const c=_ajSel, erro=(t,m='')=>UIService.showToast(t,m,'error'), fmt=Utils.formatCurrency;
+  const troco=parseFloat(document.getElementById('aj-troco').value);
+  const motivo=document.getElementById('aj-motivo').value.trim();
+  const fisTxt=c.aberto?'':document.getElementById('aj-fisico').value.trim();
+  const fisico=fisTxt===''?null:parseFloat(fisTxt);
+  if(!(troco>=0)) return erro('Troco inicial inválido');
+  if(fisico!==null&&!(fisico>=0)) return erro('Valor contado inválido');
+  if(!motivo) return erro('Informe o motivo');
+
+  // relê o dado atual: o caixa pode ter mudado com a tela aberta
+  const status=Store.getCaixaStatus()||{}, st=c.aberto?status[c.slug]:null;
+  const reg=c.aberto?null:Store.getPonto().find(p=>p.id===c.id);
+  const d=c.aberto?(st?.aberto&&st.caixaCompleto?.id===c.dados.id?st.caixaCompleto:null):reg?.dados;
+  if(!d) return erro('O caixa mudou','Abra o ajuste novamente');
+
+  const delta=_num(troco-(d.trocoInicial||0));
+  const mudouFisico=!c.aberto&&fisico!==(d.caixaFisico??null);
+  if(!delta&&!mudouFisico) return erro('Nenhum valor alterado');
+  const partes=[];
+  if(delta) partes.push('Troco '+fmt(d.trocoInicial||0)+' → '+fmt(troco));
+  if(mudouFisico) partes.push('Contado '+(d.caixaFisico!=null?fmt(d.caixaFisico):'—')+' → '+(fisico!=null?fmt(fisico):'—'));
+  const ajuste={por:AuthService.getNome(),em:new Date().toISOString(),motivo,resumo:partes.join(' · ')};
+  const novo={...d,trocoInicial:troco,ajustes:[...(d.ajustes||[]),ajuste]};
+
+  if(c.aberto){
+    const dadosStatus={...st,trocoInicial:troco,esperado:_num((st.esperado||0)+delta),caixaCompleto:novo};
+    Store._writeRaw('caixastatus',{...status,[c.slug]:{...dadosStatus,atualizadoEm:Utils.nowISO()}});
+    window.CH?.SyncQueue?.enqueue('salvar','caixastatus',{operador:c.nome,dadosStatus});
+    _sincronizarCaixaComServidor(); // se o caixa é o deste aparelho
+  } else {
+    novo.totalCaixa=_num((d.totalCaixa||0)+delta);
+    novo.caixaFisico=fisico;
+    novo.diferenca=fisico!=null?_num(fisico-novo.totalCaixa):null;
+    let atualizado=null;
+    Store.mutatePonto(arr=>{ const p=arr.find(x=>x.id===c.id); if(p){ p.dados=novo; atualizado={...p}; } });
+    if(atualizado) window.CH?.SyncQueue?.enqueue('atualizar','ponto',[atualizado]);
+  }
+  TelegramService.enviar(`✎ <b>Ajuste de caixa</b>\nOperador: ${_escS(c.nome)}\n${_escS(ajuste.resumo)}\nMotivo: ${_escS(motivo)}\nPor: ${_escS(ajuste.por)}`);
+  document.getElementById('ajOv')?.remove();
+  UIService.showToast('Caixa ajustado',ajuste.resumo,'success');
+  atualizarUICaixa(); renderLista();
+}
+
+/* ═══════════════════════════════════
    UI CAIXA
 ═══════════════════════════════════ */
 function atualizarUICaixa() {
+  document.getElementById('btnAjustarCaixa')?.classList.toggle('hidden',!AuthService.isAdmin());
   const btnAbrir=document.getElementById('btnAbrirCaixa');
   const btnFechar=document.getElementById('btnFecharCaixa');
   const badge=document.getElementById('caixaStatusBadge');
@@ -2217,6 +2328,12 @@ function atualizarUICaixa() {
 /* ═══════════════════════════════════
    ADMIN — EDITAR / CANCELAR / RESTAURAR / APAGAR
 ═══════════════════════════════════ */
+function _bloqFechado(...dias){
+  const d=dias.find(x=>x&&_mesFechado(String(x).slice(0,7)));
+  if(d) UIService.showToast('Mês fechado','Reabra o mês para alterar','error');
+  return !!d;
+}
+
 function abrirEditarPonto(id) {
   if(!AuthService.isAdmin()) return;
   const p=Store.getPonto().find(x=>x.id===id);
@@ -2244,6 +2361,7 @@ function confirmarEdicaoPonto() {
   { const _c=_nomeCadastrado(nome), _o=Store.getPonto().find(x=>x.id===id);
     if(_c.ok) nome=_c.nome; else if(!(_o&&_norm(_o.nome)===_norm(nome))){ UIService.showToast('Usuário não cadastrado','Escolha um usuário ativo','error'); return; } }
 
+  if(_bloqFechado(data,Store.getPonto().find(x=>x.id===id)?.dataCurta)) return;
   let _registroAtualizado=null;
   Store.mutatePonto(ponto=>{
     const p=ponto.find(x=>x.id===id);
@@ -2273,6 +2391,7 @@ function confirmarEdicaoPonto() {
 
 function cancelarPonto(id) {
   if(!AuthService.isAdmin()) return;
+  { const r=Store.getPonto().find(x=>x.id===id); if(['ENTRADA','SAÍDA','SOLICITACAO'].includes(r?.tipo)&&_bloqFechado(r.dataCurta)) return; }
   if(!confirm('Cancelar este registro? Ele ficará visível mas não contará nas estatísticas.')) return;
   let _reg=null;
   Store.mutatePonto(ponto=>{
@@ -2288,6 +2407,7 @@ function cancelarPonto(id) {
 
 function restaurarPonto(id) {
   if(!AuthService.isAdmin()) return;
+  { const r=Store.getPonto().find(x=>x.id===id); if(['ENTRADA','SAÍDA','SOLICITACAO'].includes(r?.tipo)&&_bloqFechado(r.dataCurta)) return; }
   let _reg=null;
   Store.mutatePonto(ponto=>{
     const p=ponto.find(x=>x.id===id);
@@ -2302,6 +2422,7 @@ function restaurarPonto(id) {
 
 function apagarPonto(id) {
   if(!AuthService.isAdmin()) return;
+  { const r=Store.getPonto().find(x=>x.id===id); if(['ENTRADA','SAÍDA','SOLICITACAO'].includes(r?.tipo)&&_bloqFechado(r.dataCurta)) return; }
   if(!confirm('Apagar permanentemente este registro? Esta ação não pode ser desfeita.')) return;
   let _jaSincronizado=false;
   Store.mutatePonto(ponto=>{
