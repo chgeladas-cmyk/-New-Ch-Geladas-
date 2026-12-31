@@ -956,7 +956,7 @@ const _fechamentos=()=>((Store.getConfig()||{}).jornadaFechamentos)||{};
 const _mesFechado=m=>!!_fechamentos()[m];
 // Minutos fora entre a 1ª entrada e a última saída (almoço, saídas no meio do dia).
 // Meses já fechados (pagos) mantêm a regra antiga, sem descontar.
-const _intervalo=(d,dia)=>(!d.sai||_mesFechado(dia.slice(0,7)))?0:Math.max(0,(d.sai-d.ent-d.trab)/60000);
+const _intervalo=(d,dia)=>(!d.sai||(_mesFechado(dia.slice(0,7))&&_fechamentos()[dia.slice(0,7)].regra!==2))?0:Math.max(0,(d.sai-d.ent-d.trab)/60000);
 let _histMes='';
 function _fmtSaldo(m){
   const a=Math.abs(Math.round(m));
@@ -1028,9 +1028,11 @@ function fecharMes(){
   if(r.nPend){ UIService.showToast('Há '+r.nPend+' pendência(s)','Valide os dias e decida os dias sem registro antes de fechar','error'); return; }
   if(_histMes>=Utils.todayISO().slice(0,7)&&!confirm('Este mês ainda não terminou. Fechar mesmo assim?')) return;
   const itens=Object.entries(r.itens).map(([nome,x])=>({nome,pos:Math.round(x.pos),neg:Math.round(x.neg),sal:x.J.sal,vh:x.J.vh,modo:x.J.modo,aPagar:+_aPagarR(x).toFixed(2)}));
+  itens.forEach(it=>{ const l=_linhasMes(it.nome,_histMes); it.linhas=l.corpo; it.t=l.t; it.ini=l.J.ini; it.fim=l.J.fim; });
   const total=+itens.reduce((t,x)=>t+x.aPagar,0).toFixed(2);
   if(!confirm('Fechar '+_histMes+'?\nTotal a pagar: '+Utils.formatCurrency(total)+'\nDepois não dá para validar nem alterar o mês (você pode reabrir).')) return;
-  Store.mutateConfig(c=>{ c.jornadaFechamentos=c.jornadaFechamentos||{}; c.jornadaFechamentos[_histMes]={por:AuthService.getNome(),em:new Date().toISOString(),itens,total}; });
+  Store.mutateConfig(c=>{ c.jornadaFechamentos=c.jornadaFechamentos||{}; c.jornadaFechamentos[_histMes]={por:AuthService.getNome(),em:new Date().toISOString(),itens,total,regra:2};
+    Object.keys(c.jornadaFechamentos).sort().slice(0,-12).forEach(m=>(c.jornadaFechamentos[m].itens||[]).forEach(it=>{ delete it.linhas; })); });
   renderHistoricoMensal();
 }
 function reabrirMes(){
@@ -1481,7 +1483,9 @@ function renderHistoricoMensal(){
   if(fech){
     const itF=adm?fech.itens:fech.itens.filter(x=>_norm(x.nome)===meuNome);
     bannerFech=`<div class="colab-card mb-2"><p class="text-[8px] text-emerald-400 font-black uppercase mb-1">🔒 Mês fechado em ${new Date(fech.em).toLocaleDateString('pt-BR')} por ${_escS(fech.por||'')}</p>`
-      +itF.map(x=>`<div class="flex justify-between text-[11px] py-1"><span class="text-slate-300 font-bold">${_escS(x.nome)}</span><span class="text-white font-black">${Utils.formatCurrency(x.aPagar)}</span></div>`).join('')
+      +itF.map(x=>{ const top=`<span class="text-slate-300 font-bold">${_escS(x.nome)}${x.linhas?' ▾':''}</span><span class="text-white font-black">${Utils.formatCurrency(x.aPagar)}</span>`;
+        return x.linhas?`<details><summary class="flex justify-between text-[11px] py-1 cursor-pointer">${top}</summary>${x.linhas.map(l=>`<div class="flex justify-between gap-2 text-[9px] py-0.5 text-slate-400"><span>${_escS(l[0])}</span><span>${_escS(l[1]).replace(/\n/g,'<br>')}</span><span>${_escS(l[3])}</span><span>${_escS(l[4])}</span></div>`).join('')}</details>`
+          :`<div class="flex justify-between text-[11px] py-1">${top}</div>`; }).join('')
       +(adm?`<div class="flex justify-between text-[12px] pt-1 border-t border-white/10"><span class="text-white font-black">Total pago</span><span class="text-white font-black">${Utils.formatCurrency(fech.total)}</span></div>`:'')+`</div>`;
   }
   const nReg=Store.getPonto().length, nOc=_ocultosSet().size;
@@ -1630,6 +1634,12 @@ function _linhasMes(nome,mes){
   const corpo=Object.keys(linhas).sort().map(dia=>[new Date(dia+'T12:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'}),...linhas[dia]]);
   return {J,corpo,t};
 }
+// Mês fechado: vale o que foi gravado no fechamento, não o recálculo
+function _fotoMes(nome,mes){
+  const it=(_fechamentos()[mes]?.itens||[]).find(x=>_norm(x.nome)===_norm(nome));
+  return it?.linhas?{J:{modo:it.modo,ini:it.ini,fim:it.fim},corpo:it.linhas,t:it.t,pago:it.aPagar}:null;
+}
+
 function _mesesEntre(de,ate){
   const out=[]; let [a,m]=de.split('-').map(Number);
   while(out.length<36){ const k=a+'-'+String(m).padStart(2,'0'); if(k>ate) break; out.push(k); if(++m>12){ m=1; a++; } }
@@ -1644,8 +1654,8 @@ async function gerarPdf(){
     await _carregarPdfLib();
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'});
     let paginas=0;
-    (sel?[sel]:_nomesEquipe()).forEach(nome=>_mesesEntre(de,ate).forEach(mes=>{
-      const r=_linhasMes(nome,mes); if(!r.corpo.length) return;
+    (sel?[sel]:[...new Set([..._nomesEquipe(),..._mesesEntre(de,ate).flatMap(m=>(_fechamentos()[m]?.itens||[]).map(x=>x.nome))])]).forEach(nome=>_mesesEntre(de,ate).forEach(mes=>{
+      const r=_fotoMes(nome,mes)||_linhasMes(nome,mes); if(!r.corpo.length) return;
       if(paginas++) doc.addPage();
       const [a,m]=mes.split('-');
       doc.setFontSize(13); doc.text('CH Geladas - Histórico de Ponto',14,15);
@@ -1656,6 +1666,7 @@ async function gerarPdf(){
       if(y>255){ doc.addPage(); y=20; }
       doc.text('Trabalhado: '+_hm(r.t.trab)+'   Extra validado: '+_hm(r.t.pos)+'   Débito validado: '+_hm(r.t.neg),14,y);
       doc.text('Folgas: '+r.t.folgas+'   Faltas: '+r.t.faltas+'   Pendências: '+r.t.pend,14,y+5);
+      if(r.pago!=null) doc.text('Mês fechado. Valor: '+Utils.formatCurrency(r.pago),14,y+10);
       doc.text('Assinatura do colaborador: ______________________________',14,y+18);
     }));
     if(!paginas){ UIService.showToast('Sem registros no período','','warning'); return; }
@@ -1680,6 +1691,13 @@ function _alvosExclusao(nome,de,ate){
   });
   return out;
 }
+function _logExclusoes(){
+  const c=Store.getConfig()||{}, br=d=>String(d||'').split('-').reverse().join('/');
+  const l=[...(c.pontoExclusoes||[]).map(x=>({em:x.em,txt:`${x.por} apagou ${x.tipo} de ${x.nome} (${br(x.dia)} ${x.hora}${x.valor!=null?' · '+Utils.formatCurrency(x.valor):''}). Motivo: ${x.motivo}`})),
+    ...(c.jornadaExclusoes||[]).map(x=>({em:x.em,txt:`${x.por} excluiu ${x.qtd} registro(s) de ${x.nome}, ${br(x.de)} a ${br(x.ate)}`}))]
+    .sort((a,b)=>String(b.em).localeCompare(String(a.em)));
+  return l.map(x=>`<p class="text-[9px] text-slate-400 py-1">${new Date(x.em).toLocaleString('pt-BR')} · ${_escS(x.txt)}</p>`).join('')||'<p class="text-[9px] text-slate-500 py-1">Nada excluído.</p>';
+}
 function abrirExcluir(){
   if(!AuthService.isAdmin()) return;
   const mes=_histMes||Utils.todayISO().slice(0,7), [a,m]=mes.split('-').map(Number);
@@ -1690,7 +1708,8 @@ function abrirExcluir(){
     <label class="text-[9px] text-slate-400 font-bold mt-2 block">Até</label><input id="ex-ate" type="date" class="inp" value="${mes}-${new Date(a,m,0).getDate()}" onchange="_previaExclusao()">
     <p id="ex-previa" class="text-[10px] text-amber-400 font-bold mt-2"></p>
     <div class="flex gap-2 mt-3"><button onclick="document.getElementById('excOv').remove()" class="${_btnCls} bg-slate-800 text-slate-300">Cancelar</button>
-    <button onclick="confirmarExclusao()" class="${_btnCls} bg-red-600/30 text-red-300">Excluir</button></div>`);
+    <button onclick="confirmarExclusao()" class="${_btnCls} bg-red-600/30 text-red-300">Excluir</button></div>
+    <details class="mt-4"><summary class="text-[9px] text-slate-500 font-black uppercase cursor-pointer">Registro de exclusões</summary>${_logExclusoes()}</details>`);
 }
 function _previaExclusao(){
   const nome=document.getElementById('ex-nome').value, de=document.getElementById('ex-de').value, ate=document.getElementById('ex-ate').value;
@@ -2423,7 +2442,10 @@ function restaurarPonto(id) {
 function apagarPonto(id) {
   if(!AuthService.isAdmin()) return;
   { const r=Store.getPonto().find(x=>x.id===id); if(['ENTRADA','SAÍDA','SOLICITACAO'].includes(r?.tipo)&&_bloqFechado(r.dataCurta)) return; }
-  if(!confirm('Apagar permanentemente este registro? Esta ação não pode ser desfeita.')) return;
+  const alvo=Store.getPonto().find(p=>p.id===id); if(!alvo) return;
+  const motivo=prompt('Apagar permanentemente este registro?\nInforme o motivo:')?.trim();
+  if(!motivo){ UIService.showToast('Nada apagado','O motivo é obrigatório','warning'); return; }
+  Store.mutateConfig(c=>{ c.pontoExclusoes=[{por:AuthService.getNome(),em:new Date().toISOString(),motivo,nome:alvo.nome||'',tipo:alvo.tipo,dia:alvo.dataCurta||'',hora:alvo.hora||'',valor:alvo.dados?.valor??alvo.dados?.totalCaixa??null},...(c.pontoExclusoes||[])].slice(0,200); });
   let _jaSincronizado=false;
   Store.mutatePonto(ponto=>{
     const idx=ponto.findIndex(p=>p.id===id);
