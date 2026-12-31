@@ -687,7 +687,7 @@ function renderColabsHoje() {
    Salário base + ganho − abatimento, só com dias AUTORIZADOS pelo ADM
    (mesma regra do Histórico Mensal). Dias pendentes aparecem à parte. */
 function _calcSaldoMes(mes){
-  const J=_cfgJ(AuthService.getNome());
+  const J=_cfgJ(AuthService.getNome(),mes);
   const regs=_pontosDoUsuario().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm&&_ehMeu(p))
     .sort((a,b)=>a.criadoEm.localeCompare(b.criadoEm));
   const vars=[...new Set(regs.map(p=>p.nome))];
@@ -725,7 +725,7 @@ function _calcSaldoMes(mes){
 function _renderSaldoAtual(){
   const card=document.getElementById('cardSaldo'); if(!card) return;
   if(AuthService.isAdmin()){ card.classList.add('hidden'); return; }
-  const mes=Utils.todayISO().slice(0,7), J=_cfgJ(AuthService.getNome());
+  const mes=Utils.todayISO().slice(0,7), J=_cfgJ(AuthService.getNome(),mes);
   const r=_calcSaldoMes(mes);
   const ac=r.pos/60*J.vh, de=r.neg/60*J.vh, tot=(J.modo==='hora'?0:J.sal)+ac-de;
   const nomeMes=new Date(mes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
@@ -898,10 +898,18 @@ const DIAS_TRABALHO=[1,2,3,4,5,6];   // 0=dom … 6=sáb — dia sem registro ne
 const _toMin=(hhmm,def)=>{ const m=/^(\d{1,2}):(\d{2})$/.exec(String(hhmm||'')); return m?(+m[1])*60+(+m[2]):def; };
 const _hmm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 // Salário, R$/h e jornada por colaborador em config.jornadaCfg[nomeNormalizado]; sem config usa o padrão acima
-function _cfgJ(nome){
+// Salário do mês de admissão é proporcional: salário/30 por dia, da admissão ao fim do mês
+function _salMes(sal,adm,mes){
+  if(!adm||!mes||mes>adm.slice(0,7)) return sal;
+  if(mes<adm.slice(0,7)) return 0;
+  const [a,m,d]=adm.split('-').map(Number);
+  return d===1?sal:Math.round(sal*Math.min(30,new Date(a,m,0).getDate()-d+1)/30*100)/100;
+}
+// com 'mes', sal já vem proporcional; sem 'mes' (tela de configuração), o salário cheio
+function _cfgJ(nome,mes){
   const c=(((Store.getConfig()||{}).jornadaCfg)||{})[_norm(nome)]||{};
   const sal=parseFloat(c.sal), vh=parseFloat(c.vh);
-  return {sal:sal>0?sal:SAL_BASE, vh:vh>=0?vh:VALOR_HORA, ini:_toMin(c.ini,JORNADA_INI), fim:_toMin(c.fim,JORNADA_FIM),
+  return {sal:_salMes(sal>0?sal:SAL_BASE,c.adm,mes), adm:c.adm||'', vh:vh>=0?vh:VALOR_HORA, ini:_toMin(c.ini,JORNADA_INI), fim:_toMin(c.fim,JORNADA_FIM),
     modo:c.modo==='hora'?'hora':'mensal', int:(parseFloat(c.int)>=0?parseFloat(c.int):null), dias:(Array.isArray(c.dias)&&c.dias.length)?c.dias.map(Number):DIAS_TRABALHO};
 }
 // Valor a pagar: mensal = salário ± horas validadas; por hora = horas trabalhadas validadas × valor da hora
@@ -1063,6 +1071,7 @@ function abrirCfgJ(ci){
       <label class="text-[9px] text-slate-400 font-bold mt-2 block">Entrada da jornada</label><input id="cj-ini" type="time" class="inp" value="${_hmm(J.ini)}">
       <label class="text-[9px] text-slate-400 font-bold mt-2 block">Saída da jornada</label><input id="cj-fim" type="time" class="inp" value="${_hmm(J.fim)}">
       <label class="text-[9px] text-slate-400 font-bold mt-2 block">Intervalo permitido (minutos). Vazio = não desconta</label><input id="cj-int" class="inp" inputmode="numeric" value="${J.int??''}">
+      <label class="text-[9px] text-slate-400 font-bold mt-2 block">Data de admissão (salário proporcional no 1º mês)</label><input id="cj-adm" type="date" class="inp" value="${J.adm}">
     </div>
     <div id="cj-dias"><p class="text-[9px] text-slate-400 font-bold mt-2 mb-1">Dias de trabalho (folga = desmarcado)</p>
       <div class="flex flex-wrap gap-2">${dn.map((d,i)=>`<label class="text-[10px] text-slate-300 font-bold"><input type="checkbox" id="cj-d${i}" ${J.dias.includes(i)?'checked':''}> ${d}</label>`).join('')}</div></div>
@@ -1085,7 +1094,7 @@ function salvarCfgJ(){
     if(!dias.length){ UIService.showToast('Marque ao menos 1 dia de trabalho','','error'); return; }
   }
   const k=_norm(ov.dataset.nome);
-  Store.mutateConfig(c=>{ c.jornadaCfg=c.jornadaCfg||{}; c.jornadaCfg[k]={modo,vh,sal:sal>0?sal:'',ini:ini||'',fim:fim||'',int:itv,dias}; });
+  Store.mutateConfig(c=>{ c.jornadaCfg=c.jornadaCfg||{}; c.jornadaCfg[k]={modo,vh,sal:sal>0?sal:'',ini:ini||'',fim:fim||'',int:itv,dias,adm:g('cj-adm').value}; });
   ov.remove(); renderHistoricoMensal(); atualizarKpis();
 }
 // Unificar nomes (ex.: "gih" → "Gisele") em todos os registros + validações e faltas já decididas
@@ -1319,7 +1328,7 @@ function renderHistoricoMensal(){
     return {nome:vars[0],vars,regs:g.regs};
   }).sort((a,b)=>a.nome.localeCompare(b.nome)).map(({nome,vars,regs})=>{
     regs.sort((a,b)=>a.criadoEm.localeCompare(b.criadoEm));
-    const J=_cfgJ(nome);
+    const J=_cfgJ(nome,_histMes);
     const dias={};
     for(let i=0;i<regs.length;i++){
       if(regs[i].tipo!=='ENTRADA') continue;
@@ -1594,7 +1603,7 @@ async function _carregarPdfLib(){
 }
 // Linhas de um colaborador num mês, com as mesmas regras do Histórico Mensal
 function _linhasMes(nome,mes){
-  const J=_cfgJ(nome), k=_norm(nome), hor=J.modo==='hora';
+  const J=_cfgJ(nome,mes), k=_norm(nome), hor=J.modo==='hora';
   const regs=Store.getPonto().filter(p=>(p.tipo==='ENTRADA'||p.tipo==='SAÍDA')&&!p.cancelado&&p.criadoEm&&_norm(p.nome)===k).sort((a,b)=>a.criadoEm.localeCompare(b.criadoEm));
   const vars=[...new Set([nome,...regs.map(p=>p.nome)])], cfg=Store.getConfig()||{}, dias={};
   for(let i=0;i<regs.length;i++){
@@ -1637,7 +1646,7 @@ function _linhasMes(nome,mes){
 // Mês fechado: vale o que foi gravado no fechamento, não o recálculo
 function _fotoMes(nome,mes){
   const it=(_fechamentos()[mes]?.itens||[]).find(x=>_norm(x.nome)===_norm(nome));
-  return it?.linhas?{J:{modo:it.modo,ini:it.ini,fim:it.fim},corpo:it.linhas,t:it.t,pago:it.aPagar}:null;
+  return it?.linhas?{J:{sal:it.sal,modo:it.modo,ini:it.ini,fim:it.fim},corpo:it.linhas,t:it.t,pago:it.aPagar}:null;
 }
 
 function _mesesEntre(de,ate){
@@ -1660,6 +1669,7 @@ async function gerarPdf(){
       const [a,m]=mes.split('-');
       doc.setFontSize(13); doc.text('CH Geladas - Histórico de Ponto',14,15);
       doc.setFontSize(10); doc.text(nome+'  |  '+m+'/'+a,14,22);
+      if(r.J.modo!=='hora'&&r.J.sal) doc.text('Salário base do mês: '+Utils.formatCurrency(r.J.sal),120,27);
       doc.text(r.J.modo==='hora'?'Pagamento por hora':'Jornada: das '+_hmm(r.J.ini)+' às '+_hmm(r.J.fim),14,27);
       doc.autoTable({startY:31,head:[['Dia','Entrada - Saída','Trabalhado','Saldo','Situação']],body:r.corpo,styles:{fontSize:8},headStyles:{fillColor:[16,120,90]}});
       let y=doc.lastAutoTable.finalY+7;
